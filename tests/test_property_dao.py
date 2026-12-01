@@ -13,7 +13,7 @@ from app.dao.property_dao import PropertyDAO
 
 def test_list_uses_scoped_query_and_dynamodb_pagination_key():
     client = boto3.client("dynamodb", region_name="us-east-1", aws_access_key_id="local", aws_secret_access_key="local")
-    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships")
+    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships", "lookup")
     with Stubber(client) as stub:
         stub.add_response("query", {"Items": [], "LastEvaluatedKey": {
             "organisation_id": {"S": "org-a"}, "property_id": {"S": "last"},
@@ -29,7 +29,7 @@ def test_list_uses_scoped_query_and_dynamodb_pagination_key():
 
 def test_detail_uses_both_keys_and_consistent_read():
     client = boto3.client("dynamodb", region_name="us-east-1", aws_access_key_id="local", aws_secret_access_key="local")
-    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships")
+    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships", "lookup")
     with Stubber(client) as stub:
         stub.add_response("get_item", {}, {"TableName": "properties", "Key": {
             "organisation_id": {"S": "org-a"}, "property_id": {"S": "id"},
@@ -47,7 +47,7 @@ def test_dynamodb_integer_numbers_are_restored_in_all_read_paths(read_path):
     stored = _to_dynamodb_item(property.model_dump(mode="json"))
     assert stored["max_guests"] == {"N": "2"}
     client = boto3.client("dynamodb", region_name="us-east-1", aws_access_key_id="local", aws_secret_access_key="local")
-    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships")
+    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships", "lookup")
     with Stubber(client) as stub:
         if read_path == "detail":
             stub.add_response("get_item", {"Item": stored})
@@ -72,7 +72,7 @@ def test_fractional_stored_guest_count_is_rejected_without_truncation():
                                 "created_at": now.isoformat(), "updated_at": now.isoformat()})
     stored["max_guests"] = {"N": "2.5"}
     client = boto3.client("dynamodb", region_name="us-east-1", aws_access_key_id="local", aws_secret_access_key="local")
-    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships")
+    dao = PropertyDAO(client, "properties", "requests", "accounts", "organisations", "memberships", "lookup")
     with Stubber(client) as stub:
         stub.add_response("get_item", {"Item": stored})
         with pytest.raises(ValidationError):

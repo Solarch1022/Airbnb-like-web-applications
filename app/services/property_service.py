@@ -2,15 +2,17 @@ import base64
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
 from botocore.exceptions import ClientError
 from fastapi import Depends
 
+from app.dao.organisation_dao import OrganisationDAO
+from app.models.organisation import OrganisationStatus
 from app.dao.property_dao import PropertyDAO, get_property_dao
-from app.models.property import Property, PropertyCreate, PropertyPage, PropertyStatus, PropertyUpdate, PropertyReadiness, ReadinessIssue, PublicProperty, PublicPropertyPage
+from app.models.property import Property, PropertyCreate, PropertyPage, PropertyStatus, PropertyUpdate, PropertyReadiness, ReadinessIssue, PublicProperty, PublicPropertyPage, normalise_city
 
 
 class PropertyNotFoundError(ValueError):
@@ -51,6 +53,17 @@ class PropertyService:
     def get(self, organisation_id: str, property_id: str) -> Property:
         property = self._property_dao.get_property(organisation_id, property_id)
         if property is None or property.organisation_id != organisation_id or property.property_id != property_id:
+            raise PropertyNotFoundError("Property not found")
+        return property
+
+    def get_by_id(self, property_id: str) -> Property:
+        try:
+            if str(UUID(property_id)) != property_id:
+                raise ValueError
+        except ValueError as exc:
+            raise PropertyNotFoundError("Property not found") from exc
+        property = self._property_dao.get_property_by_id(property_id)
+        if property is None:
             raise PropertyNotFoundError("Property not found")
         return property
 
@@ -160,6 +173,8 @@ class PropertyService:
             value = getattr(property, field)
             if value is None or value == [] or value == "":
                 issues.append(ReadinessIssue(field=field, message=message))
+        if property.public_location and not normalise_city(property.public_location):
+            issues.append(ReadinessIssue(field="public_location", message="Enter the city before the first comma"))
         if property.currency and property.currency not in SUPPORTED_CURRENCIES:
             issues.append(ReadinessIssue(field="currency", message="Supported currencies: AUD, USD, EUR, GBP, NZD"))
         ready = not issues
@@ -200,17 +215,52 @@ class PropertyService:
         self._replace(inactive, account_id, property.version, property.status)
         return inactive
 
-    def public_property(self, property: Property) -> PublicProperty:
+    def public_property(self, property: Property, organisations: OrganisationDAO) -> PublicProperty:
         if property.status != PropertyStatus.ACTIVE or not self.readiness(property).ready:
+            raise PropertyNotFoundError("Listing not found")
+        organisation = organisations.get_organisation(property.organisation_id)
+        if organisation is None or organisation.status != OrganisationStatus.ACTIVE:
             raise PropertyNotFoundError("Listing not found")
         return PublicProperty.model_validate(property.model_dump())
 
-    def list_public(self, organisation_id: str, limit: int, cursor: str | None) -> PublicPropertyPage:
-        page = self.list(organisation_id, limit, cursor)
-        items = [self.public_property(property) for property in page.items
-                 if property.status == PropertyStatus.ACTIVE and self.readiness(property).ready]
-        # Preserve the physical query cursor even on an empty filtered page.
-        return PublicPropertyPage(items=items, next_cursor=page.next_cursor)
+    def list_public(
+        self, city: str, limit: int, cursor: str | None, organisations: OrganisationDAO,
+    ) -> PublicPropertyPage:
+        city = normalise_city(city)
+        if not city:
+            raise PropertyCursorError("Enter a city to search")
+        after = None
+        if cursor is not None:
+            try:
+                value = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+                if (
+                    not isinstance(value, dict)
+                    or set(value) != {"city", "property_id"}
+                    or value["city"] != city
+                    or not isinstance(value["property_id"], str)
+                    or str(UUID(value["property_id"])) != value["property_id"]
+                ):
+                    raise ValueError()
+                after = value["property_id"]
+            except (ValueError, TypeError) as exc:
+                raise PropertyCursorError("Invalid pagination cursor for this city") from exc
+
+        ids, last_id = self._property_dao.search_city(city, limit, after)
+        items = []
+        for property_id in ids:
+            try:
+                property = self.get_by_id(property_id)
+                # The index may still contain an old city or a recently hidden listing.
+                if normalise_city(property.public_location or "") == city:
+                    items.append(self.public_property(property, organisations))
+            except PropertyNotFoundError:
+                continue
+        next_cursor = None
+        if last_id:
+            next_cursor = base64.urlsafe_b64encode(
+                json.dumps({"city": city, "property_id": last_id}, ensure_ascii=False).encode()
+            ).decode()
+        return PublicPropertyPage(items=items, next_cursor=next_cursor)
 
     def _replace(self, property: Property, account_id: str, version: int, expected_status: str = "DRAFT") -> None:
         try:

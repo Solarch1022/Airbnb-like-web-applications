@@ -3,20 +3,36 @@
 <title>Property listings</title><style>
 body{font:16px system-ui,sans-serif;background:#f4f7f5;color:#243336;margin:0}main{max-width:1000px;margin:48px auto;padding:24px}article{background:white;border:1px solid #dbe4df;padding:24px;border-radius:16px;margin:20px 0}img{width:100%;max-height:300px;object-fit:cover;border-radius:10px}button,input{font:inherit;padding:12px;border-radius:8px;border:1px solid #aebeb6}button{background:#20684f;color:white;cursor:pointer}input{max-width:90%}p{line-height:1.6}[hidden]{display:none!important}
 </style></head><body><main><h1>Property listings</h1><p>Explore published properties. Date availability and booking will follow in a later release.</p>
-<button id="refresh" type="button">Refresh listings</button>
+<form id="search">
+  <label for="city">City</label>
+  <input id="city" name="city" placeholder="Perth" required maxlength="200">
+  <button type="submit">Search</button>
+</form>
 <p id="message" role="status" aria-live="polite"></p><div id="listings"></div><button id="more" hidden>Load more</button>
 </main><script>
 const byId = id => document.getElementById(id);
-const listingOrg = new URLSearchParams(location.search).get('organisation_id') || '';
-let cursor = null, currentOrg = null, generation = 0, found = false;
+byId('city').value = new URLSearchParams(location.search).get('city') || '';
+let cursor = null, currentCity = '', generation = 0, found = false;
 async function load(more = false) {
-  if (!more) { currentOrg = listingOrg; cursor = null; generation++; found = false; byId('listings').replaceChildren(); }
-  if (!currentOrg) { byId('message').textContent = 'Open a shared listing link to browse available properties.'; return; }
-  const org = currentOrg, epoch = generation;
+  if (!more) {
+    currentCity = byId('city').value.trim();
+    cursor = null;
+    generation++;
+    found = false;
+    byId('listings').replaceChildren();
+  }
+  const epoch = generation;
   byId('more').hidden = true;
-  const response = await fetch(`/public/organisations/${encodeURIComponent(org)}/properties?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+  if (!currentCity) {
+    byId('message').textContent = 'Enter a city to find published properties.';
+    return;
+  }
+  byId('message').textContent = 'Loading properties…';
+  const query = new URLSearchParams({city: currentCity});
+  if (cursor) query.set('cursor', cursor);
+  const response = await fetch('/public/properties?' + query);
   if (epoch !== generation) return;
-  if (!response.ok) throw new Error(response.status === 404 ? 'No public listings are available for this organisation.' : 'Could not load listings. Try again.');
+  if (!response.ok) throw new Error(response.status === 422 ? 'Enter a city and try again.' : 'Could not load listings. Try again.');
   const page = await response.json();
   if (epoch !== generation) return;
   for (const property of page.items) {
@@ -32,7 +48,10 @@ async function load(more = false) {
   cursor = page.next_cursor; byId('more').hidden = !cursor;
   byId('message').textContent = found ? '' : cursor ? 'No published properties on this page. Load more to continue.' : 'No published properties yet.';
 }
-byId('refresh').onclick = async () => { try { await load(); } catch(error) { byId('message').textContent = error.message; } };
+byId('search').onsubmit = async event => {
+  event.preventDefault();
+  try { await load(); } catch (error) { byId('message').textContent = error.message; }
+};
 byId('more').onclick = async event => { event.target.disabled = true; try { await load(true); } catch(error) { byId('message').textContent = error.message; } finally { event.target.disabled = false; } };
 load().catch(error => { byId('message').textContent = error.message; });
 </script></body></html>

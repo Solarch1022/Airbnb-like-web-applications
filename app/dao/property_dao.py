@@ -7,7 +7,10 @@ from botocore.exceptions import ClientError
 
 from app.core.config import get_settings
 from app.dao.account_dao import _from_dynamodb_item, _to_dynamodb_item
-from app.models.property import Property
+from app.models.property import Property, PropertyStatus, normalise_city
+
+
+CITY_INDEX = "public-city-index"
 
 
 def _property_from_storage(data: dict) -> dict:
@@ -26,7 +29,7 @@ class PropertyDAO:
     def __init__(
         self, client: Any, table_name: str, requests_table_name: str,
         accounts_table_name: str, organisations_table_name: str,
-        memberships_table_name: str,
+        memberships_table_name: str, lookup_table_name: str,
     ) -> None:
         self._client = client
         self._table_name = table_name
@@ -34,6 +37,7 @@ class PropertyDAO:
         self._accounts_table_name = accounts_table_name
         self._organisations_table_name = organisations_table_name
         self._memberships_table_name = memberships_table_name
+        self._lookup_table_name = lookup_table_name
 
     def get_property(self, organisation_id: str, property_id: str) -> Property | None:
         response = self._client.get_item(
@@ -43,6 +47,40 @@ class PropertyDAO:
         )
         item = response.get("Item")
         return Property.model_validate(_property_from_storage(_from_dynamodb_item(item))) if item else None
+
+    def get_property_by_id(self, property_id: str) -> Property | None:
+        organisation_id = self._lookup_organisation(property_id)
+        if organisation_id is None:
+            return None
+        return self.get_property(organisation_id, property_id)
+
+    def _lookup_organisation(self, property_id: str) -> str | None:
+        response = self._client.get_item(
+            TableName=self._lookup_table_name,
+            Key={"property_id": {"S": property_id}},
+            ConsistentRead=True,
+        )
+        item = response.get("Item")
+        return item["organisation_id"]["S"] if item else None
+
+    def search_city(self, city: str, limit: int, after: str | None) -> tuple[list[str], str | None]:
+        request = {
+            "TableName": self._lookup_table_name,
+            "IndexName": CITY_INDEX,
+            "KeyConditionExpression": "public_city = :city",
+            "ExpressionAttributeValues": {":city": {"S": city}},
+            "Limit": limit,
+        }
+        if after:
+            request["ExclusiveStartKey"] = {
+                "public_city": {"S": city}, "property_id": {"S": after},
+            }
+        response = self._client.query(**request)
+        last_key = response.get("LastEvaluatedKey")
+        return (
+            [item["property_id"]["S"] for item in response["Items"]],
+            last_key["property_id"]["S"] if last_key else None,
+        )
 
     def list_properties(
         self, organisation_id: str, limit: int, after: str | None,
@@ -75,6 +113,46 @@ class PropertyDAO:
         record["property"] = _property_from_storage(record["property"])
         return record
 
+    def _lookup_put(self, property: Property, *, new: bool = False) -> dict:
+        item = {"property_id": property.property_id, "organisation_id": property.organisation_id}
+        if property.status == PropertyStatus.ACTIVE and property.public_location:
+            city = normalise_city(property.public_location)
+            if city:
+                item["public_city"] = city
+        put = {"TableName": self._lookup_table_name, "Item": _to_dynamodb_item(item)}
+        if new:
+            put["ConditionExpression"] = "attribute_not_exists(property_id)"
+        else:
+            put["ConditionExpression"] = "attribute_not_exists(property_id) OR organisation_id = :org"
+            put["ExpressionAttributeValues"] = {":org": {"S": property.organisation_id}}
+        return {"Put": put}
+
+    def backfill_lookup(self) -> int:
+        """Populate missing lookup rows from the existing property table."""
+        count = 0
+        for page in self._client.get_paginator("scan").paginate(
+            TableName=self._table_name, ConsistentRead=True,
+        ):
+            for item in page["Items"]:
+                property = Property.model_validate(_property_from_storage(_from_dynamodb_item(item)))
+                existing = self._lookup_organisation(property.property_id)
+                if existing == property.organisation_id:
+                    continue
+                if existing is not None:
+                    raise ValueError(f"Duplicate property ID: {property.property_id}")
+                self._client.transact_write_items(TransactItems=[
+                    {"ConditionCheck": {
+                        "TableName": self._table_name,
+                        "Key": self._key(property.organisation_id, property.property_id),
+                        "ConditionExpression": "#version = :version",
+                        "ExpressionAttributeNames": {"#version": "version"},
+                        "ExpressionAttributeValues": {":version": {"N": str(property.version)}},
+                    }},
+                    self._lookup_put(property, new=True),
+                ])
+                count += 1
+        return count
+
     def create_property(
         self, property: Property, account_id: str, request_id: str, fingerprint: str,
     ) -> None:
@@ -94,6 +172,7 @@ class PropertyDAO:
                 }),
                 "ConditionExpression": "attribute_not_exists(request_id)",
             }},
+            self._lookup_put(property, new=True),
         ])
 
     def replace_property(self, property: Property, account_id: str, expected_version: int, expected_status: str = "DRAFT") -> None:
@@ -109,6 +188,7 @@ class PropertyDAO:
                     ":expected_status": {"S": expected_status},
                 },
             }},
+            self._lookup_put(property),
         ])
 
     @staticmethod
@@ -150,6 +230,12 @@ class PropertyDAO:
                 }),
                 "ConditionExpression": "attribute_not_exists(request_id)",
             }},
+            {"Delete": {
+                "TableName": self._lookup_table_name,
+                "Key": {"property_id": {"S": property.property_id}},
+                "ConditionExpression": "attribute_not_exists(property_id) OR organisation_id = :org",
+                "ExpressionAttributeValues": {":org": {"S": property.organisation_id}},
+            }},
         ])
 
     def _permission_checks(self, account_id: str, organisation_id: str) -> list[dict]:
@@ -185,6 +271,7 @@ class PropertyDAO:
         for table, keys in (
             (self._table_name, ["organisation_id", "property_id"]),
             (self._requests_table_name, ["request_id"]),
+            (self._lookup_table_name, ["property_id"]),
         ):
             try:
                 self._client.describe_table(TableName=table)
@@ -192,11 +279,24 @@ class PropertyDAO:
             except ClientError as exc:
                 if exc.response["Error"]["Code"] != "ResourceNotFoundException":
                     raise
+            attributes = [{"AttributeName": key, "AttributeType": "S"} for key in keys]
+            indexes = {}
+            if table == self._lookup_table_name:
+                attributes.append({"AttributeName": "public_city", "AttributeType": "S"})
+                indexes["GlobalSecondaryIndexes"] = [{
+                    "IndexName": CITY_INDEX,
+                    "KeySchema": [
+                        {"AttributeName": "public_city", "KeyType": "HASH"},
+                        {"AttributeName": "property_id", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "KEYS_ONLY"},
+                }]
             self._client.create_table(
                 TableName=table,
                 KeySchema=[{"AttributeName": key, "KeyType": "HASH" if i == 0 else "RANGE"}
                            for i, key in enumerate(keys)],
-                AttributeDefinitions=[{"AttributeName": key, "AttributeType": "S"} for key in keys],
+                AttributeDefinitions=attributes,
+                **indexes,
                 BillingMode="PAY_PER_REQUEST",
             )
             self._client.get_waiter("table_exists").wait(TableName=table)
@@ -217,4 +317,5 @@ def get_property_dao() -> PropertyDAO:
         settings.dynamodb_accounts_table_name,
         settings.dynamodb_organisations_table_name,
         settings.dynamodb_memberships_table_name,
+        settings.dynamodb_property_lookup_table_name,
     )

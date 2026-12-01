@@ -26,7 +26,7 @@ body{font:16px system-ui,sans-serif;color:#243336;background:#f4f7f5;margin:0}ma
 <div id="property-guidance" hidden><h3>Next: create your first property</h3>
 <p>Save a draft, complete its setup, check readiness, and publish when ready.</p></div>
 <p id="member-guidance" hidden>You can view properties. Contact your organisation admin to make changes.</p>
-<p><a id="public-listings-link" target="_blank" rel="noopener">View public listings</a></p><h3>Properties</h3><button id="reload-properties" type="button">Reload properties</button>
+<p><a href="/listings" target="_blank" rel="noopener">View public listings</a></p><h3>Properties</h3><button id="reload-properties" type="button">Reload properties</button>
 <button id="new-property" type="button" hidden>Create property</button>
 <div id="property-list"></div><button id="more-properties" type="button" hidden>Load more</button>
 <form id="property-form" hidden><h3 id="property-editor-title">Create property</h3>
@@ -34,7 +34,7 @@ body{font:16px system-ui,sans-serif;color:#243336;background:#f4f7f5;margin:0}ma
 <label>Title<input id="property-title" maxlength="100" required></label>
 <label>Description<textarea id="property-description" maxlength="5000"></textarea></label>
 <label>Address<input id="property-address" maxlength="500"></label>
-<label>Public location (city or area; exact address stays private)<input id="property-location" maxlength="200"></label>
+<label>Public location (city first, e.g. Perth, WA)<input id="property-location" maxlength="200"></label>
 <label>Property type<input id="property-type" maxlength="100"></label>
 <label>Price per night<input id="property-price" type="number" min="0.01" max="9999999999.99" step="0.01"></label>
 <label>Currency (three uppercase letters)<input id="property-currency" pattern="[A-Z]{3}" maxlength="3" placeholder="AUD"></label>
@@ -101,7 +101,6 @@ async function selectOrganisation(id) {
   if (epoch !== propertyEpoch) return;
   selectedOrganisation = id; selectedAdmin = admin;
   byId('new-property').hidden = !admin;
-  byId('public-listings-link').href = `/listings?organisation_id=${encodeURIComponent(id)}`;
   byId('org-name').textContent = context.organisation.name;
   byId('org-role').textContent = `Your role: ${context.membership.role}`;
   byId('property-guidance').hidden = !admin;
@@ -175,7 +174,7 @@ async function loadProperties(more = false) {
     open.textContent = selectedAdmin && property.status !== 'ARCHIVED' ? 'Edit' : 'View';
     open.onclick = async () => {
       try {
-        const current = await api(`${propertiesPath(org)}/${encodeURIComponent(property.property_id)}`);
+        const current = await api(`/properties/${encodeURIComponent(property.property_id)}`);
         if (epoch === propertyEpoch && org === selectedOrganisation) showProperty(current);
       } catch (error) { message(error.message); }
     };
@@ -186,7 +185,7 @@ async function loadProperties(more = false) {
         if (propertyBusy || !confirm(`Archive "${property.title}"? The record and history will be retained.`)) return;
         propertyBusy = true; archive.disabled = true;
         try {
-          await api(`${propertiesPath(org)}/${encodeURIComponent(property.property_id)}?expected_version=${property.version}`, {method:'DELETE'});
+          await api(`/properties/${encodeURIComponent(property.property_id)}?expected_version=${property.version}`, {method:'DELETE'});
           if (epoch === propertyEpoch && org === selectedOrganisation) { await loadProperties(); message('Property archived.'); }
         } catch (error) { message(error.message); }
         finally { propertyBusy = false; archive.disabled = false; }
@@ -214,7 +213,7 @@ async function loadProperties(more = false) {
           }
           if (epoch !== propertyEpoch || org !== selectedOrganisation) return;
           if (!confirm(operation === 'publish' ? `Publish "${property.title}" to the public listings?` : `Take "${property.title}" offline? Existing booking records remain unchanged.`)) return;
-          await api(`${propertiesPath(org)}/${encodeURIComponent(property.property_id)}/${operation}`, {method:'POST',body:JSON.stringify({expected_version:property.version})});
+          await api(`/properties/${encodeURIComponent(property.property_id)}/${operation}`, {method:'POST',body:JSON.stringify({expected_version:property.version})});
           if (epoch === propertyEpoch && org === selectedOrganisation) { await loadProperties(); message(operation === 'publish' ? 'Property published. View public listings to check it.' : 'Property is offline.'); }
         } catch (error) { message(error.message); }
         finally { propertyBusy = false; transition.disabled = false; }
@@ -228,7 +227,7 @@ async function loadProperties(more = false) {
         if (propertyBusy || !confirm(`Permanently delete draft "${property.title}"? This cannot be undone.`)) return;
         propertyBusy = true; remove.disabled = true;
         try {
-          await api(`${propertiesPath(org)}/${encodeURIComponent(property.property_id)}/draft?expected_version=${property.version}`, {method:'DELETE'});
+          await api(`/properties/${encodeURIComponent(property.property_id)}/draft?expected_version=${property.version}`, {method:'DELETE'});
           if (epoch === propertyEpoch && org === selectedOrganisation) { await loadProperties(); message('Draft permanently deleted.'); }
         } catch (error) { message(error.message); }
         finally { propertyBusy = false; remove.disabled = false; }
@@ -241,7 +240,7 @@ async function loadProperties(more = false) {
   byId('more-properties').hidden = !nextPropertyCursor;
 }
 async function checkReadiness(org, propertyId, epoch) {
-  const readiness = await api(`${propertiesPath(org)}/${encodeURIComponent(propertyId)}/readiness`);
+  const readiness = await api(`/properties/${encodeURIComponent(propertyId)}/readiness`);
   if (org !== selectedOrganisation || epoch !== propertyEpoch) return readiness;
   byId('readiness-panel').hidden = false;
   byId('readiness-summary').textContent = readiness.ready ? `Configuration complete · ${readiness.status} · version ${readiness.version}` : `Complete these items · version ${readiness.version}`;
@@ -289,7 +288,7 @@ byId('property-form').onsubmit = async event => {
   try {
     if (current) {
       payload.expected_version = current.version;
-      await api(`${propertiesPath(org)}/${encodeURIComponent(current.property_id)}`, {method:'PATCH',body:JSON.stringify(payload)});
+      await api(`/properties/${encodeURIComponent(current.property_id)}`, {method:'PATCH',body:JSON.stringify(payload)});
     } else {
       if (!propertyCreations.has(fingerprint)) propertyCreations.set(fingerprint,crypto.randomUUID());
       await api(propertiesPath(org), {method:'POST',headers:{'Idempotency-Key':propertyCreations.get(fingerprint)},body:JSON.stringify(payload)});

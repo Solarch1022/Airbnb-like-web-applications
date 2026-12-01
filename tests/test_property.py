@@ -30,6 +30,21 @@ class FakePropertyDAO:
         value = self.properties.get((org, id))
         return value.model_copy(deep=True) if value else None
 
+    def get_property_by_id(self, property_id):
+        for org, candidate in self.properties:
+            if candidate == property_id:
+                return self.get_property(org, candidate)
+        return None
+
+    def search_city(self, city, limit, after):
+        from app.models.property import normalise_city
+
+        candidates = sorted(p.property_id for p in self.properties.values()
+                            if p.status == "ACTIVE" and normalise_city(p.public_location or "") == city)
+        remaining = [property_id for property_id in candidates if after is None or property_id > after]
+        page = remaining[:limit]
+        return page, page[-1] if len(remaining) > limit else None
+
     def get_creation_request(self, request_id):
         return deepcopy(self.requests.get(request_id))
 
@@ -93,7 +108,7 @@ def test_create_read_edit_archive_and_history(property_context):
     assert first["title"] == "First property" and first["status"] == "DRAFT"
     assert first["created_by"] == "alice" and first["version"] == 1
     assert first["booking_mode"] is None and first["price_per_night"] == "12.50"
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.get(path).json() == first
     changed = client.patch(path, json={"title": "Edited", "expected_version": 1})
     assert changed.status_code == 200 and changed.json()["version"] == 2
@@ -111,7 +126,7 @@ def test_create_read_edit_archive_and_history(property_context):
 def test_create_retries_return_original_snapshot_even_after_edit(property_context):
     dao, _, _, client, base, _ = property_context
     first = create(client, base).json()
-    client.patch(base + "/" + first["property_id"], json={"title": "Changed", "expected_version": 1})
+    client.patch("/properties/" + first["property_id"], json={"title": "Changed", "expected_version": 1})
     assert create(client, base).json() == first
     assert create(client, base, {"title": "Changed"}).status_code == 409
     assert len(dao.properties) == len(dao.requests) == 1
@@ -152,7 +167,7 @@ def test_idempotency_key_required(property_context, key):
 def test_invalid_patch_is_rejected(property_context, payload):
     _, _, _, client, base, _ = property_context
     first = create(client, base).json()
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.patch(path, json=payload).status_code == 422
     assert client.get(path).json() == first
 
@@ -160,7 +175,7 @@ def test_invalid_patch_is_rejected(property_context, payload):
 def test_omitted_fields_preserved_explicit_null_clears_optional_field(property_context):
     _, _, _, client, base, _ = property_context
     first = create(client, base, {"title": "Test", "description": "Details", "address": "Perth"}).json()
-    updated = client.patch(base + "/" + first["property_id"], json={"description": None, "expected_version": 1}).json()
+    updated = client.patch("/properties/" + first["property_id"], json={"description": None, "expected_version": 1}).json()
     assert updated["description"] is None and updated["address"] == "Perth"
 
 
@@ -168,14 +183,14 @@ def test_omitted_fields_preserved_explicit_null_clears_optional_field(property_c
 def test_both_modes_roundtrip(property_context, mode):
     _, _, _, client, base, _ = property_context
     first = create(client, base, {"title": "Test", "booking_mode": mode}).json()
-    assert client.get(base + "/" + first["property_id"]).json()["booking_mode"] == mode
+    assert client.get("/properties/" + first["property_id"]).json()["booking_mode"] == mode
 
 
 def test_stale_snapshot_cannot_overwrite_edit_or_archive(property_context):
     _, _, service, client, base, _ = property_context
     first = create(client, base).json()
     stale = service.get(first["organisation_id"], first["property_id"])
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.patch(path, json={"title": "Winner", "expected_version": 1}).status_code == 200
     assert client.patch(path, json={"title": "Loser", "expected_version": 1}).status_code == 409
     assert client.delete(path, params={"expected_version": 1}).status_code == 409
@@ -187,14 +202,13 @@ def test_stale_snapshot_cannot_overwrite_edit_or_archive(property_context):
 def test_cross_organisation_ids_never_expose_or_mutate(property_context):
     dao, org_dao, service, client, base, other = property_context
     other_property = service.create(other, "bob", PropertyCreate(title="Private"), "key")
-    path = base + "/" + other_property.property_id
+    path = "/properties/" + other_property.property_id
     assert client.get(path).status_code == 404
     assert client.patch(path, json={"title": "Stolen", "expected_version": 1}).status_code == 404
     assert client.delete(path, params={"expected_version": 1}).status_code == 404
     other_base = f"/organisations/{other}/properties"
     assert client.get(other_base).status_code == 403
     assert create(client, other_base).status_code == 403
-    assert client.get(other_base + "/" + other_property.property_id).status_code == 403
     assert not client.get(base).json()["items"]
 
 
@@ -202,7 +216,7 @@ def test_member_reads_but_cannot_write_or_replay_create(property_context):
     _, org_dao, _, client, base, _ = property_context
     first = create(client, base).json()
     org_dao.memberships[("alice", first["organisation_id"])].role = OrganisationRole.MEMBER
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.get(base).status_code == client.get(path).status_code == 200
     assert create(client, base).status_code == 403
     assert client.patch(path, json={"title": "Denied", "expected_version": 1}).status_code == 403
@@ -270,7 +284,7 @@ def test_all_property_routes_require_authentication(property_context, method, su
     from app.services.authentication_service import get_authentication_service
     client.app.dependency_overrides.pop(require_authenticated_user)
     client.app.dependency_overrides[get_authentication_service] = lambda: Mock()
-    assert client.request(method, base + suffix, json={"title": "Test", "expected_version": 1}, headers={"Idempotency-Key": "key"}).status_code == 401
+    assert client.request(method, ("/properties" + suffix) if suffix else base, json={"title": "Test", "expected_version": 1}, headers={"Idempotency-Key": "key"}).status_code == 401
 
 
 def test_management_has_draft_form_and_scoped_list(property_context):
@@ -331,7 +345,7 @@ def test_transaction_conflict_can_retry_with_original_key(property_context):
 def test_admin_permanently_deletes_draft_and_old_create_key_returns_gone(property_context, archived):
     dao, _, _, client, base, _ = property_context
     first = create(client, base).json()
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     current = client.delete(path, params={"expected_version": 1}).json() if archived else first
     response = client.delete(path + "/draft", params={"expected_version": current["version"]})
     assert response.status_code == 204 and not response.content
@@ -347,7 +361,7 @@ def test_delete_draft_checks_version_before_removing(property_context):
     dao, _, service, client, base, _ = property_context
     first = create(client, base).json()
     stale = service.get(first["organisation_id"], first["property_id"])
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.patch(path, json={"title": "Updated", "expected_version": 1}).status_code == 200
     assert client.delete(path + "/draft", params={"expected_version": 1}).status_code == 409
     with pytest.raises(PropertyConflictError):
@@ -363,7 +377,7 @@ def test_published_or_booking_history_cannot_be_deleted(property_context, histor
     first = create(client, base).json()
     property = dao.properties[(first["organisation_id"], first["property_id"])]
     setattr(property, history, datetime.now(timezone.utc) if history == "published_at" else True)
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.delete(path + "/draft", params={"expected_version": 1}).status_code == 409
     assert len(dao.properties) == 1 and not dao.deleted
 
@@ -373,25 +387,24 @@ def test_history_guards_are_server_controlled(property_context, field, value):
     _, _, _, client, base, _ = property_context
     assert create(client, base, {"title": "Test", field: value}).status_code == 422
     first = create(client, base).json()
-    assert client.patch(base + "/" + first["property_id"], json={field: value, "expected_version": 1}).status_code == 422
+    assert client.patch("/properties/" + first["property_id"], json={field: value, "expected_version": 1}).status_code == 422
 
 
 def test_member_cannot_delete_and_other_org_ids_are_hidden(property_context):
     dao, org_dao, _, client, base, other = property_context
     first = create(client, base).json()
-    path = base + "/" + first["property_id"] + "/draft"
+    path = "/properties/" + first["property_id"] + "/draft"
     org_dao.memberships[("alice", first["organisation_id"])].role = OrganisationRole.MEMBER
     assert client.delete(path, params={"expected_version": 1}).status_code == 403
-    assert client.delete(f"/organisations/{other}/properties/{first['property_id']}/draft", params={"expected_version": 1}).status_code == 403
-    org_dao.memberships[("alice", other)] = org_dao.memberships[("alice", first["organisation_id"])].model_copy(update={"organisation_id": other, "role": OrganisationRole.ADMIN})
-    assert client.delete(f"/organisations/{other}/properties/{first['property_id']}/draft", params={"expected_version": 1}).status_code == 404
+    client.app.dependency_overrides[require_authenticated_user] = lambda: CurrentUser(account_id="bob", session_id="bob-session")
+    assert client.delete(path, params={"expected_version": 1}).status_code == 404
     assert len(dao.properties) == 1 and not dao.deleted
 
 
 def test_delete_draft_requires_authentication_and_version(property_context):
     _, _, _, client, base, _ = property_context
     first = create(client, base).json()
-    path = base + "/" + first["property_id"] + "/draft"
+    path = "/properties/" + first["property_id"] + "/draft"
     assert client.delete(path).status_code == 422
     assert client.delete(path, params={"expected_version": 0}).status_code == 422
     from app.services.authentication_service import get_authentication_service

@@ -7,7 +7,7 @@ Notion: https://app.notion.com/p/3f78a059477280c59a99ff4b1710b806
 
 This document records the 03 increment. Task 04/04a now extends it with ACTIVE/INACTIVE,
 editing outside ARCHIVED, readiness, publication, offline transitions and separate public
-discovery. See [the current provisioning contract and manual checklist](property-provisioning.md)
+discovery. After PR #20 review, single-record operations use `/properties/{property_id}` and public search uses city. See [the current provisioning contract and manual checklist](property-provisioning.md)
 for those overrides; the historical 03-only scope below does not describe the complete Phase 2 API.
 
 ## MVP decisions for this increment

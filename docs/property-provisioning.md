@@ -11,7 +11,7 @@ Issue: https://github.com/Solarch1022/Airbnb-like-web-applications/issues/15
 - MVP publication currencies: AUD, USD, EUR, GBP, NZD. Nightly prices retain two decimal places. Other three-letter codes can be saved in a draft but are rejected by readiness until supported. This bounded currency list is an implementation choice for review, not a supervisor-approved requirement.
 - Stay limits: explicit min_nights and max_nights, each integer 1–90, max >= min. Preparation gap: explicit preparation_nights integer 0–7. Zero is valid and does not mean missing. These bounds are MVP choices for review. Drafts may omit rules and save progress.
 - blocked_dates is a sorted, unique list of calendar dates, maximum 366 entries. Empty means no manual blocks. Dates represent calendar days, not timestamps. Date-based availability/occupancy and timezone policy are implemented in task 05. Stays will use [check_in, check_out); publication alone does not guarantee any date is available.
-- public_location is a city/area label. The management address remains private and is excluded from public schemas. Description/title are deliberately public listing content.
+- public_location starts with the city, optionally followed by a comma and region or area (for example Perth, WA). Search uses the part before the first comma, case-insensitive with whitespace normalised. The management address remains private and is excluded from public schemas. Description/title are deliberately public listing content.
 - Image handling remains URL references (HTTP/HTTPS, up to 20); publication requires at least one syntactically valid reference. This increment does not upload, fetch, or verify remote image content. Use a working URL in the manual test. The public page displays a fallback if an image fails. Saved drafts remain intact on validation failures.
 - No separate publication approver. The organisation admin publishes after readiness passes. No invitations, payments, temporary locks, booking approval or date allocation are added here.
 
@@ -32,7 +32,10 @@ DRAFT / ACTIVE / INACTIVE --Archive--> ARCHIVED
 
 ## Management API
 
-Base: `/organisations/{organisation_id}/properties/{property_id}`
+Base: `/properties/{property_id}`. List and create remain at
+`/organisations/{organisation_id}/properties`. The backend uses the UUID to resolve
+ownership and checks membership in the recorded organisation. Missing or inaccessible
+single records return 404. Members within the organisation receive 403 for admin-only operations.
 
 | Method | Path | Access | Response |
 |---|---|---|---|
@@ -64,17 +67,39 @@ Errors preserve the 03 policy: 401 identity, 403 organisation/role or revoked wr
 
 ## Public discovery
 
-- Page: `/listings?organisation_id=<id>`; management provides View public listings.
-- GET `/public/organisations/{organisation_id}/properties?limit=20&cursor=...`.
-- GET `/public/organisations/{organisation_id}/properties/{property_id}`.
-- No mandatory authentication. Missing/inactive organisation or hidden/missing detail returns 404. Draft/inactive/archived records never appear. Public visibility is re-evaluated on each API request; refresh an already-open page after a lifecycle change.
+- Page: `/listings` with a city form. `/listings?city=Perth` opens a prefilled search. Management provides View public listings.
+- GET `/public/properties?city=Perth&limit=20&cursor=...` searches published properties across organisations.
+- GET `/public/properties/{property_id}` reads a single listing by UUID.
+- No mandatory authentication. Hidden or missing detail returns 404. Search omits properties under missing or inactive organisations. Draft/inactive/archived records never appear. Public visibility is re-evaluated on each API request; refresh an already-open page after a lifecycle change.
 - Public fields: property_id, title, description, public_location, property_type, price_per_night, currency, max_guests, images, booking_mode, min_nights, max_nights. Never expose exact address, account/creator metadata, membership, version, lifecycle/history flags or blocked/preparation dates.
-- Discovery is organisation-scoped; no global table Scan or new index is needed. Filtering uses the existing paginated Query. A filtered page can be empty with a next_cursor; the page keeps Load more so callers can reach later published records.
+- Search queries the sparse city index. Canonical records and organisations are checked before returning any candidate, so stale index entries for moved or hidden properties are skipped. Recently published listings may take time to appear in search. A filtered page can be empty with a next_cursor; keep Load more available. Cursors are scoped to the city.
+- A public listing and a managed property are two views of the same record. The public response contains listing information for guests. The management response can include private configuration, status and version for authorised members. The HTML page is a small search interface for this phase; date availability belongs to task 05.
 - No availability or Book button yet. Public status/mode describes the configured listing, not a completed booking workflow.
 
 ## Compatibility and persistence
 
-No table migrations or new tables. New fields default to incomplete setup on old 03 rows; old records are not auto-published. Decimal-to-int restoration includes min/max/preparation counts. Dates/URL references persist using JSON-safe values. Existing created_at, created_by, immutable scope, deletion markers and idempotency audit records remain intact.
+The properties table retains the composite key. The `property_lookup` table uses
+`property_id` as its primary key and stores the owning organisation. Its sparse
+`public-city-index` uses `public_city` and `property_id` as keys. Create, update,
+and permanent draft deletion maintain the lookup row in the same transaction.
+Set `DYNAMODB_PROPERTY_LOOKUP_TABLE_NAME` to override the name. Local bootstrap
+creates the table and index. Production deployments should provision both with
+the other DynamoDB resources.
+
+Before switching existing clients to the new URLs, provision the lookup table and
+run the one-time backfill against the target database with writes paused:
+
+```bash
+.venv/bin/python -m app.dao.backfill_property_lookup
+```
+
+The command uses the application's DynamoDB settings. It paginates across the old
+table, verifies each row's version before creating its lookup entry, and can be rerun.
+Existing UUIDs, versions and records are kept. This is the only step that scans the
+properties table. The old single-property management routes and public organisation
+routes are replaced by the routes documented above; update clients at the cutover.
+
+New fields default to incomplete setup on old 03 rows; old records are not auto-published. Decimal-to-int restoration includes min/max/preparation counts. Dates/URL references persist using JSON-safe values. Existing created_at, created_by, immutable scope, deletion markers and idempotency audit records remain intact.
 
 Creation replays support the original 03 fingerprint when all new setup fields are unset; supplying new configuration with the old key correctly returns 409. Fresh creations hash the full normalised payload. A caller intentionally creating another draft needs a new key.
 
@@ -100,7 +125,7 @@ Integration fixtures only create/delete randomly named test tables. Tests cover 
 
 2. Open `/management`, sign in with the existing phase2.admin@example.com local account, choose Phase 2 Test Organisation. Existing records remain in place. Create a new draft named "Phase 2 Provisioning Test" using a title only. Check readiness: missing items appear and Publish must not change status.
 3. Edit and save with description, private address, public location "Perth, WA", type "Apartment", AUD 120.50, capacity 2, min nights 1, max nights 14, preparation 0, optional blocked dates, and one working HTTP/HTTPS image URL. First leave mode unset: readiness must still show booking_mode missing. Choose REQUEST explicitly and save.
-4. Check readiness, Publish and confirm: ACTIVE, version increments, Delete draft disappears, Take offline and Archive remain. View public listings: the listing appears anonymously, shows REQUEST and public location, and does not expose exact address or private metadata.
+4. Check readiness, Publish and confirm: ACTIVE, version increments, Delete draft disappears, Take offline and Archive remain. View public listings and search for Perth: the listing appears anonymously, shows REQUEST and public location, and does not expose exact address or private metadata.
 5. Edit ACTIVE mode to INSTANT and price to 150.00. Save and refresh public listings: values update. Clearing mode/images on ACTIVE must fail without losing saved state. Future booking snapshots are a documented contract; no actual bookings exist in this increment.
 6. Take offline: INACTIVE and hidden from public discovery/detail. Save incomplete setup while offline: republish must fail until missing items are restored. Republish, then Archive: public entry disappears, first publication timestamp remains, permanent deletion is unavailable. Create a separate draft to test Delete draft.
 7. Sign in as phase2.member@example.com: view/readiness allowed, edits and lifecycle buttons absent. API writes must return 403. Expired/absent identity must return 401 on management APIs; public discovery remains anonymous.

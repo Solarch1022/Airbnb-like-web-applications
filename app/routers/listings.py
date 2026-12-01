@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from app.dao.organisation_dao import OrganisationDAO, get_organisation_dao
-from app.models.organisation import OrganisationStatus
 from app.models.property import PublicProperty, PublicPropertyPage
 from app.services.property_service import PropertyCursorError, PropertyNotFoundError, PropertyService, get_property_service
 
@@ -12,37 +11,28 @@ from app.services.property_service import PropertyCursorError, PropertyNotFoundE
 router = APIRouter(tags=["public listings"])
 
 
-def require_public_organisation(
-    organisation_id: str,
-    dao: OrganisationDAO = Depends(get_organisation_dao),
-) -> str:
-    organisation = dao.get_organisation(organisation_id)
-    if organisation is None or organisation.status != OrganisationStatus.ACTIVE:
-        raise HTTPException(status_code=404, detail="Listings not found")
-    return organisation_id
-
-
-@router.get("/public/organisations/{organisation_id}/properties", response_model=PublicPropertyPage)
+@router.get("/public/properties", response_model=PublicPropertyPage)
 def list_public_properties(
+    city: str = Query(min_length=1, max_length=200),
     limit: int = Query(default=20, ge=1, le=100),
-    cursor: str | None = Query(default=None, min_length=1, max_length=1024),
-    organisation_id: str = Depends(require_public_organisation),
+    cursor: str | None = Query(default=None, min_length=1, max_length=2048),
+    organisations: OrganisationDAO = Depends(get_organisation_dao),
     service: PropertyService = Depends(get_property_service),
 ) -> PublicPropertyPage:
     try:
-        return service.list_public(organisation_id, limit, cursor)
+        return service.list_public(city, limit, cursor, organisations)
     except PropertyCursorError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/public/organisations/{organisation_id}/properties/{property_id}", response_model=PublicProperty)
+@router.get("/public/properties/{property_id}", response_model=PublicProperty)
 def get_public_property(
     property_id: str,
-    organisation_id: str = Depends(require_public_organisation),
+    organisations: OrganisationDAO = Depends(get_organisation_dao),
     service: PropertyService = Depends(get_property_service),
 ) -> PublicProperty:
     try:
-        return service.public_property(service.get(organisation_id, property_id))
+        return service.public_property(service.get_by_id(property_id), organisations)
     except PropertyNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Listing not found") from exc
 

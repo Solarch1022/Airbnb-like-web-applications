@@ -6,6 +6,10 @@ import re
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
+def normalise_city(value: str) -> str:
+    return " ".join(value.split(",", 1)[0].split()).casefold()
+
+
 class BookingMode(str, Enum):
     INSTANT = "INSTANT"
     REQUEST = "REQUEST"

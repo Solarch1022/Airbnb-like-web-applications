@@ -18,8 +18,8 @@ def property_context(organisation_context):
     _, org_service, client, org_tables = organisation_context
     org = org_service.create("alice", OrganisationCreate(name="Property Test"), "org").organisation.organisation_id
     prefix = "property_test_" + uuid4().hex
-    tables = [prefix + "_properties", prefix + "_requests"]
-    dao = PropertyDAO(client, *tables, org_tables[3], org_tables[0], org_tables[1])
+    tables = [prefix + "_properties", prefix + "_requests", prefix + "_lookup"]
+    dao = PropertyDAO(client, tables[0], tables[1], org_tables[3], org_tables[0], org_tables[1], tables[2])
     try:
         dao.ensure_tables()
         yield dao, PropertyService(dao), org, client, tables, org_tables
@@ -146,7 +146,7 @@ def test_real_api_guest_capacity_create_list_edit_and_replay(property_context, o
     assert created.status_code == 201
     first = created.json()
     assert first["status"] == "DRAFT" and first["max_guests"] == 2
-    path = base + "/" + first["property_id"]
+    path = "/properties/" + first["property_id"]
     assert client.get(path).json() == first
     assert client.get(base).json()["items"] == [first]
     assert client.post(base, json=payload, headers=headers).json() == first

@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from app.dependencies.auth import require_authenticated_user
+from app.models.auth import CurrentUser
 from app.dependencies.organisation import require_org_admin, require_org_member
 from app.dependencies.property import require_property_admin, require_property_read
 from app.models.organisation import OrganisationContext
@@ -10,14 +12,14 @@ from app.services.property_service import (
 )
 
 
-router = APIRouter(prefix="/organisations/{organisation_id}/properties", tags=["properties"])
+router = APIRouter(tags=["properties"])
 
 
 def _write_error(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=403 if isinstance(exc, PropertyPermissionError) else 409, detail=str(exc))
 
 
-@router.post("", response_model=Property, status_code=status.HTTP_201_CREATED)
+@router.post("/organisations/{organisation_id}/properties", response_model=Property, status_code=status.HTTP_201_CREATED)
 def create_property(
     payload: PropertyCreate,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$"),
@@ -32,7 +34,7 @@ def create_property(
         raise _write_error(exc) from exc
 
 
-@router.get("", response_model=PropertyPage)
+@router.get("/organisations/{organisation_id}/properties", response_model=PropertyPage)
 def list_properties(
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None, min_length=1, max_length=1024),
@@ -45,56 +47,56 @@ def list_properties(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/{property_id}", response_model=Property)
+@router.get("/properties/{property_id}", response_model=Property)
 def get_property(property: Property = Depends(require_property_read)) -> Property:
     return property
 
 
-@router.patch("/{property_id}", response_model=Property)
+@router.patch("/properties/{property_id}", response_model=Property)
 def update_property(
     payload: PropertyUpdate,
     property: Property = Depends(require_property_admin),
-    context: OrganisationContext = Depends(require_org_admin),
+    current_user: CurrentUser = Depends(require_authenticated_user),
     service: PropertyService = Depends(get_property_service),
 ) -> Property:
     try:
-        return service.update(property, context.membership.account_id, payload)
+        return service.update(property, current_user.account_id, payload)
     except PropertyReadinessError as exc:
         raise HTTPException(status_code=422, detail=[issue.model_dump() for issue in exc.issues]) from exc
     except (PropertyConflictError, PropertyPermissionError) as exc:
         raise _write_error(exc) from exc
 
 
-@router.delete("/{property_id}", response_model=Property)
+@router.delete("/properties/{property_id}", response_model=Property)
 def archive_property(
     expected_version: int = Query(ge=1),
     property: Property = Depends(require_property_admin),
-    context: OrganisationContext = Depends(require_org_admin),
+    current_user: CurrentUser = Depends(require_authenticated_user),
     service: PropertyService = Depends(get_property_service),
 ) -> Property:
     try:
-        return service.archive(property, context.membership.account_id, expected_version)
+        return service.archive(property, current_user.account_id, expected_version)
     except (PropertyConflictError, PropertyPermissionError) as exc:
         raise _write_error(exc) from exc
 
 
 
-@router.delete("/{property_id}/draft", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/properties/{property_id}/draft", status_code=status.HTTP_204_NO_CONTENT)
 def delete_property_draft(
     expected_version: int = Query(ge=1),
     property: Property = Depends(require_property_admin),
-    context: OrganisationContext = Depends(require_org_admin),
+    current_user: CurrentUser = Depends(require_authenticated_user),
     service: PropertyService = Depends(get_property_service),
 ) -> Response:
     try:
-        service.delete_draft(property, context.membership.account_id, expected_version)
+        service.delete_draft(property, current_user.account_id, expected_version)
     except (PropertyConflictError, PropertyPermissionError) as exc:
         raise _write_error(exc) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 
-@router.get("/{property_id}/readiness", response_model=PropertyReadiness)
+@router.get("/properties/{property_id}/readiness", response_model=PropertyReadiness)
 def get_property_readiness(
     property: Property = Depends(require_property_read),
     service: PropertyService = Depends(get_property_service),
@@ -102,29 +104,29 @@ def get_property_readiness(
     return service.readiness(property)
 
 
-@router.post("/{property_id}/publish", response_model=Property)
+@router.post("/properties/{property_id}/publish", response_model=Property)
 def publish_property(
     payload: PropertyVersionRequest,
     property: Property = Depends(require_property_admin),
-    context: OrganisationContext = Depends(require_org_admin),
+    current_user: CurrentUser = Depends(require_authenticated_user),
     service: PropertyService = Depends(get_property_service),
 ) -> Property:
     try:
-        return service.publish(property, context.membership.account_id, payload.expected_version)
+        return service.publish(property, current_user.account_id, payload.expected_version)
     except PropertyReadinessError as exc:
         raise HTTPException(status_code=422, detail=[issue.model_dump() for issue in exc.issues]) from exc
     except (PropertyConflictError, PropertyPermissionError) as exc:
         raise _write_error(exc) from exc
 
 
-@router.post("/{property_id}/deactivate", response_model=Property)
+@router.post("/properties/{property_id}/deactivate", response_model=Property)
 def deactivate_property(
     payload: PropertyVersionRequest,
     property: Property = Depends(require_property_admin),
-    context: OrganisationContext = Depends(require_org_admin),
+    current_user: CurrentUser = Depends(require_authenticated_user),
     service: PropertyService = Depends(get_property_service),
 ) -> Property:
     try:
-        return service.deactivate(property, context.membership.account_id, payload.expected_version)
+        return service.deactivate(property, current_user.account_id, payload.expected_version)
     except (PropertyConflictError, PropertyPermissionError) as exc:
         raise _write_error(exc) from exc

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     dynamodb_memberships_table_name: str = "organisation_memberships"
     dynamodb_organisation_requests_table_name: str = "organisation_creation_requests"
     dynamodb_properties_table_name: str = "properties"
+    dynamodb_property_lookup_table_name: str = "property_lookup"
     dynamodb_property_requests_table_name: str = "property_creation_requests"
     # Optional endpoint override (e.g. "http://localhost:8000" for DynamoDB Local).
     dynamodb_endpoint_url: str | None = None
