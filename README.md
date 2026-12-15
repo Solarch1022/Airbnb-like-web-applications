@@ -195,4 +195,9 @@ access. Creation retries are idempotent and lists are paginated using a scoped
 DynamoDB Query. See [the property API, lifecycle decisions and manual verification
 guide](docs/property-management.md). Provisioning, readiness, publish/offline transitions and public discovery are described
 in [the 04/04a implementation and manual review guide](docs/property-provisioning.md).
-Availability and booking workflows belong to later phases.
+
+## Availability (Phase 3 / Notion 05)
+
+Open `/listings?city=Perth` to check dates, guest capacity and estimated stay prices.
+See the [availability API, calendar rules and manual checks](docs/availability.md).
+Date checks do not reserve a stay. Atomic INSTANT booking follows in task 06.

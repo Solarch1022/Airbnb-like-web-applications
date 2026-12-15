@@ -13,6 +13,7 @@ from app.dao.otp_verification_dao import get_otp_verification_dao
 from app.routers import health, items, auth, organisations, properties, listings
 from app.dao.organisation_dao import get_organisation_dao
 from app.dao.property_dao import get_property_dao
+from app.dao.property_night_dao import get_property_night_dao
 from app.dao.session_dao import get_session_dao
 from app.dao.registration_token_dao import get_registration_token_dao
 
@@ -32,6 +33,7 @@ async def lifespan(_app: FastAPI):
         get_session_dao().ensure_table()
         get_organisation_dao().ensure_tables()
         get_property_dao().ensure_tables()
+        get_property_night_dao().ensure_table()
     yield
 
 

@@ -74,7 +74,7 @@ Errors preserve the 03 policy: 401 identity, 403 organisation/role or revoked wr
 - Public fields: property_id, title, description, public_location, property_type, price_per_night, currency, max_guests, images, booking_mode, min_nights, max_nights. Never expose exact address, account/creator metadata, membership, version, lifecycle/history flags or blocked/preparation dates.
 - Search queries the sparse city index. Canonical records and organisations are checked before returning any candidate, so stale index entries for moved or hidden properties are skipped. Recently published listings may take time to appear in search. A filtered page can be empty with a next_cursor; keep Load more available. Cursors are scoped to the city.
 - A public listing and a managed property are two views of the same record. The public response contains listing information for guests. The management response can include private configuration, status and version for authorised members. The HTML page is a small search interface for this phase; date availability belongs to task 05.
-- No availability or Book button yet. Public status/mode describes the configured listing, not a completed booking workflow.
+- Phase 3 adds [availability checks and estimates](availability.md) to the listings page. Booking creation belongs to task 06.
 
 ## Compatibility and persistence
 
