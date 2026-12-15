@@ -64,6 +64,13 @@ class AvailabilityService:
     def check(
         self, property_id: str, stay: AvailabilityQuery, *, now: datetime | None = None,
     ) -> AvailabilityResult:
+        _, result = self.assess(property_id, stay, now=now)
+        return result
+
+    def assess(
+        self, property_id: str, stay: AvailabilityQuery, *, now: datetime | None = None,
+    ) -> tuple[Property, AvailabilityResult]:
+        """Return the same property version used for the calendar read and pricing."""
         property = self._properties.get_by_id(property_id)
         listing = self._properties.public_property(property, self._organisations)
         zone = property.timezone or self._default_timezone
@@ -73,7 +80,7 @@ class AvailabilityService:
 
         closed = unavailable_dates(property, stay, self._calendar)
         reasons = eligibility_reasons(listing, stay)
-        return AvailabilityResult(
+        return property, AvailabilityResult(
             available=not closed, eligible=not reasons, unavailable_dates=closed,
             nights=stay.nights, guests=stay.guests, reasons=reasons, timezone=zone,
             price_per_night=listing.price_per_night, currency=listing.currency,

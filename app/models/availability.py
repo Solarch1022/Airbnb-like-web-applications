@@ -3,25 +3,28 @@
 from datetime import date
 from decimal import Decimal
 import re
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from app.models.property import BookingMode
+
+
+def _calendar_date(value):
+    if type(value) is date or (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+        return value
+    raise ValueError("Use YYYY-MM-DD calendar dates")
+
+
+CalendarDate = Annotated[date, BeforeValidator(_calendar_date)]
 
 
 class AvailabilityQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    start_date: date
-    end_date: date
+    start_date: CalendarDate
+    end_date: CalendarDate
     guests: int = Field(default=1, ge=1)
-
-    @field_validator("start_date", "end_date", mode="before")
-    @classmethod
-    def calendar_date(cls, value):
-        if type(value) is date or (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
-            return value
-        raise ValueError("Use YYYY-MM-DD calendar dates")
 
     @field_validator("guests", mode="before")
     @classmethod

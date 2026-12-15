@@ -4,7 +4,7 @@
 
 ## Public check
 
-Open `/listings?city=Perth`, select a published listing and enter a check-in, check-out and guest count. Both INSTANT and REQUEST listings support this check. Checking dates creates no reservation. The booking transaction in task 06 must revalidate the stay and conditionally allocate each occupied night.
+Open `/listings?city=Perth`, select a published listing and enter a check-in, check-out and guest count. Both INSTANT and REQUEST listings support this check. Checking dates creates no reservation. The [instant booking transaction](instant-booking.md) revalidates the stay and conditionally allocates each occupied night.
 
 ```http
 GET /public/properties/{property_id}/availability?start_date=2027-01-10&end_date=2027-01-13&guests=2

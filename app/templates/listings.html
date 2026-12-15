@@ -11,6 +11,20 @@ main { max-width: 960px; margin: 48px auto; padding: 0 20px }
 h1,h2,p { margin: 0 0 10px; overflow-wrap: anywhere }
 h1,h2 { line-height: 1.2; letter-spacing: -.03em }
 h1 { font-size: 2.2rem }
+header,.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+header { justify-content: space-between; margin-bottom: 10px }
+header h1 { margin: 0 }
+#guest { overflow-wrap: anywhere; max-width: 100% }
+dialog { width: min(92%, 450px); border: 1px solid #dbe4df; border-radius: 16px; padding: 24px; color: inherit }
+dialog::backdrop { background: #102e2966 }
+dialog label { display: block; margin-bottom: 12px }
+dialog .actions { justify-content: flex-end; margin-top: 18px }
+dialog button[type=submit] { width: 100% }
+.outline { background: white; color: #20684f; border-color: #aebeb6 }
+button.outline:hover { background: #edf5f0 }
+#summary { white-space: pre-line }
+#notice { color: #7b4615 }
+.book { margin-top: 14px }
 #search { display: flex; align-items: end; gap: 12px; margin: 24px 0 16px }
 #search label { flex: 1 }
 article { background: white; border: 1px solid #dbe4df; padding: 24px; border-radius: 16px; margin: 20px 0 }
@@ -44,7 +58,24 @@ button:disabled { cursor: wait; opacity: .65 }
 </head>
 <body>
 <main>
-<h1>Property listings</h1>
+<header>
+  <h1>Property listings</h1>
+  <div class="actions"><span id="guest"></span><button id="account" class="outline" type="button">Guest sign in</button></div>
+</header>
+<dialog id="checkout" aria-labelledby="checkout-title">
+  <h2 id="checkout-title">Guest sign in</h2>
+  <p id="summary"></p>
+  <p id="notice" role="alert"></p>
+  <form id="login" method="post">
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+  </form>
+  <div class="actions">
+    <button id="cancel" type="button" class="outline">Close</button>
+    <button id="confirm" type="button" hidden>Confirm booking</button>
+  </div>
+</dialog>
 <p>Search by city, then check dates and prices for a stay.</p>
 <form id="search">
   <label>City<input id="city" name="city" placeholder="Perth" required maxlength="200"></label>
@@ -74,6 +105,7 @@ button:disabled { cursor: wait; opacity: .65 }
     </form>
     <p class="hint">Checking dates does not reserve them.</p>
     <p class="result" role="status"></p>
+    <button type="button" class="book" hidden>Book now</button>
   </article>
 </template>
 </main>
@@ -81,6 +113,139 @@ button:disabled { cursor: wait; opacity: .65 }
 const byId = id => document.getElementById(id);
 byId('city').value = new URLSearchParams(location.search).get('city') || '';
 let cursor = null, currentCity = '', generation = 0, found = false;
+
+const checkout = byId('checkout');
+let guest = null, selection = null, busy = false;
+
+function setGuest(user) {
+  guest = user;
+  byId('guest').textContent = guest?.email || '';
+  byId('account').textContent = guest ? 'Sign out' : 'Guest sign in';
+  if (!guest) {
+    // Remove prior confirmations before a different guest can sign in.
+    for (const form of document.querySelectorAll('.stay')) form.dispatchEvent(new Event('input'));
+  }
+}
+
+function openCheckout(stay = null) {
+  selection = stay;
+  byId('checkout-title').textContent = guest ? 'Review your stay' : 'Guest sign in';
+  byId('login').hidden = !!guest;
+  byId('confirm').hidden = !guest || !stay;
+  byId('confirm').textContent = stay?.key ? 'Retry booking' : 'Confirm booking';
+  byId('notice').textContent = '';
+  byId('summary').textContent = stay ? stay.summary : 'Sign in to book an instant stay.';
+  if (guest) byId('summary').textContent += '\nBooking as ' + guest.email;
+  setBusy(false);
+  if (!checkout.open) checkout.showModal();
+  (guest ? byId('confirm') : byId('email')).focus();
+}
+
+byId('account').onclick = () => guest ? setGuest(null) : openCheckout();
+byId('cancel').onclick = () => checkout.close();
+checkout.oncancel = event => { if (busy) event.preventDefault(); };
+checkout.onclose = () => {
+  if (checkout.open) return;
+  byId('login').reset();
+  byId('summary').textContent = '';
+  byId('notice').textContent = '';
+  selection = null;
+};
+
+function setBusy(value) {
+  busy = value;
+  for (const element of checkout.querySelectorAll('input,button')) element.disabled = value;
+}
+
+function post(path, body, headers = {}) {
+  return fetch(path, {
+    method: 'POST', headers: {'Content-Type': 'application/json', ...headers}, body,
+    signal: AbortSignal.timeout?.(20000)
+  });
+}
+
+byId('login').onsubmit = async event => {
+  event.preventDefault();
+  if (busy) return;
+  const email = byId('email').value.trim();
+  setBusy(true);
+  byId('notice').textContent = 'Signing in…';
+  try {
+    const login = await post('/auth/login', JSON.stringify({email, password: byId('password').value}));
+    if (login.status === 400 || login.status === 422) {
+      byId('notice').textContent = 'Check your email and password.';
+      return;
+    }
+    if (!login.ok) throw new Error();
+    const {refresh_token} = await login.json();
+    const refresh = await post('/auth/refresh', JSON.stringify({refresh_token}));
+    if (!refresh.ok) throw new Error();
+    const {access_token} = await refresh.json();
+    if (!access_token) throw new Error();
+    setGuest({email, token: access_token});
+    if (selection) openCheckout(selection);
+    else checkout.close();
+  } catch {
+    byId('notice').textContent = 'Could not sign in. Try again.';
+  } finally {
+    byId('password').value = '';
+    setBusy(false);
+  }
+};
+
+function validationMessage(data) {
+  if (typeof data.detail === 'string') return data.detail;
+  return (Array.isArray(data.detail) && data.detail.map(item => item.msg).join(' ')) ||
+    'Check the dates and guest count.';
+}
+
+function warnOnNavigation(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+byId('confirm').onclick = async () => {
+  if (!selection || !guest || busy) return;
+  const stay = selection;
+  setBusy(true);
+  window.addEventListener('beforeunload', warnOnNavigation);
+  byId('notice').textContent = 'Confirming your stay…';
+  try {
+    // Keep the key and exact quoted body through retries, including a lost response.
+    stay.key ??= crypto.randomUUID();
+    const response = await post(stay.path, stay.body, {
+      Authorization: 'Bearer ' + guest.token, 'Idempotency-Key': stay.key
+    });
+    if (response.status === 401) {
+      setGuest(null);
+      openCheckout(stay);
+      byId('notice').textContent = 'Your session expired. Sign in again to confirm.';
+      return;
+    }
+    if (response.ok) {
+      const booking = await response.json();
+      if (booking.status !== 'CONFIRMED' || !booking.booking_id) throw new Error();
+      stay.finish('Booking confirmed · ' + booking.booking_id + ' · ' + booking.check_in + ' to ' +
+        booking.check_out + ' · ' + booking.currency + ' ' + booking.total_price, false);
+    } else if (response.status === 403) {
+      stay.finish('You cannot book this listing with this account. Admins cannot book properties they manage.');
+    } else if (response.status === 404) {
+      stay.finish('This listing is no longer available. Search again for current listings.');
+    } else if (response.status === 409 || response.status === 422) {
+      const data = await response.json();
+      stay.finish(validationMessage(data) + ' Check availability again.');
+    } else {
+      throw new Error();
+    }
+    checkout.close();
+  } catch {
+    byId('notice').textContent = 'Confirmation could not be verified. Retry here to check the same booking.';
+    byId('confirm').textContent = 'Retry booking';
+  } finally {
+    window.removeEventListener('beforeunload', warnOnNavigation);
+    setBusy(false);
+  }
+};
 
 function showStay(result, stay) {
   const messages = [stay.available ? 'Dates available.' : 'Dates unavailable.'];
@@ -94,6 +259,7 @@ function showStay(result, stay) {
   if (stay.available && stay.eligible) {
     const duration = stay.nights + (stay.nights === 1 ? ' night' : ' nights');
     messages.push('Estimated total for ' + duration + ' · ' + stay.currency + ' ' + stay.total_price);
+    if (stay.booking_mode === 'REQUEST') messages.push('This listing requires approval. Requests are not available yet.');
   }
   result.classList.toggle('warn', !stay.available || !stay.eligible);
   result.textContent = messages.join(' ');
@@ -103,18 +269,25 @@ function enableStayCheck(card, property) {
   const form = card.querySelector('.stay');
   const button = form.querySelector('button');
   const result = card.querySelector('.result');
+  const book = card.querySelector('.book');
+  function finish(message = '', warn = true) {
+    book.hidden = true;
+    book.onclick = null;
+    result.textContent = message;
+    result.classList.toggle('warn', warn);
+  }
   form.setAttribute('aria-label', 'Check availability for ' + property.title);
   let revision = 0;
   form.oninput = () => {
     revision++;
-    result.textContent = '';
+    finish('', false);
     button.disabled = false;
   };
   form.onsubmit = async event => {
     event.preventDefault();
     const request = ++revision;
     const params = new URLSearchParams(new FormData(form));
-    result.classList.remove('warn');
+    finish('', false);
     if (params.get('end_date') <= params.get('start_date')) {
       result.classList.add('warn');
       result.textContent = 'Choose a check-out date after check-in.';
@@ -136,12 +309,23 @@ function enableStayCheck(card, property) {
       const data = await response.json();
       if (request !== revision) return;
       if (response.status === 422) {
-        result.classList.add('warn');
-        result.textContent = typeof data.detail === 'string' ? data.detail :
-          (Array.isArray(data.detail) && data.detail.map(item => item.msg).join(' ')) ||
-          'Check the dates and guest count.';
+        finish(validationMessage(data));
       } else if (response.ok) {
         showStay(result, data);
+        if (data.available && data.eligible && data.booking_mode === 'INSTANT') {
+          const check_in = params.get('start_date'), check_out = params.get('end_date');
+          const guests = data.guests;
+          const stay = {
+            path: '/properties/' + encodeURIComponent(property.property_id) + '/bookings',
+            body: JSON.stringify({check_in, check_out, guests,
+              expected_total_price: data.total_price, expected_currency: data.currency}),
+            summary: property.title + '\n' + check_in + ' to ' + check_out + ' · ' +
+              guests + (guests === 1 ? ' guest' : ' guests') + '\nTotal ' + data.currency + ' ' + data.total_price,
+            finish
+          };
+          book.hidden = false;
+          book.onclick = () => openCheckout(stay);
+        }
       } else {
         throw new Error();
       }

@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     dynamodb_property_lookup_table_name: str = "property_lookup"
     dynamodb_property_requests_table_name: str = "property_creation_requests"
     dynamodb_property_nights_table_name: str = "property_nights"
+    dynamodb_bookings_table_name: str = "bookings"
+    dynamodb_booking_requests_table_name: str = "booking_requests"
     default_property_timezone: PropertyTimezone = "Australia/Perth"
     # Optional endpoint override (e.g. "http://localhost:8000" for DynamoDB Local).
     dynamodb_endpoint_url: str | None = None

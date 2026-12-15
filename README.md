@@ -177,7 +177,7 @@ Fixtures in `tests/conftest.py`:
 
 ## Next steps
 
-- Extend resource permissions to booking operations in the later booking phases.
+- Extend booking permissions to host approvals and cancellations in later phases.
 - Add pagination for the `list` (scan) endpoint or a GSI for query access patterns.
 - Add a Dockerfile and infrastructure-as-code (CloudFormation/CDK/Terraform) for the table.
 
@@ -200,4 +200,11 @@ in [the 04/04a implementation and manual review guide](docs/property-provisionin
 
 Open `/listings?city=Perth` to check dates, guest capacity and estimated stay prices.
 See the [availability API, calendar rules and manual checks](docs/availability.md).
-Date checks do not reserve a stay. Atomic INSTANT booking follows in task 06.
+Date checks do not reserve a stay.
+
+## Instant booking (Phase 3 / Notion 06)
+
+For an eligible INSTANT stay, select **Book now** on the same listings page,
+sign in and review the price before choosing **Confirm booking**. REQUEST
+listings support date checks only. See the [booking API, transaction rules
+and manual checks](docs/instant-booking.md).
