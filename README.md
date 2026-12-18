@@ -177,7 +177,7 @@ Fixtures in `tests/conftest.py`:
 
 ## Next steps
 
-- Extend booking permissions to host approvals and cancellations in later phases.
+- Verify the full guest and host journey across API boundaries in Phase 5.
 - Add pagination for the `list` (scan) endpoint or a GSI for query access patterns.
 - Add a Dockerfile and infrastructure-as-code (CloudFormation/CDK/Terraform) for the table.
 
@@ -205,6 +205,13 @@ Date checks do not reserve a stay.
 ## Instant booking (Phase 3 / Notion 06)
 
 For an eligible INSTANT stay, select **Book now** on the same listings page,
-sign in and review the price before choosing **Confirm booking**. REQUEST
-listings support date checks only. See the [booking API, transaction rules
-and manual checks](docs/instant-booking.md).
+sign in and review the price before choosing **Confirm booking**. See the
+[booking API, transaction rules and manual checks](docs/instant-booking.md).
+
+## Requests and cancellations (Phase 4 / Notion 07 and 08)
+
+Use the [booking lifecycle API](docs/booking-lifecycle.md) to submit a REQUEST,
+list bookings, approve or reject applications, and cancel stays. Pending requests
+leave dates open. Confirmed bookings can be cancelled only before the property's
+local check-in day. The existing HTML page supports date checks for both modes
+and instant checkout. Use API clients for the new actions.
