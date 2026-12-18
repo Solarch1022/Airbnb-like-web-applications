@@ -35,6 +35,9 @@ body{font:16px system-ui,sans-serif;color:#243336;background:#f4f7f5;margin:0}ma
 <label>Description<textarea id="property-description" maxlength="5000"></textarea></label>
 <label>Address<input id="property-address" maxlength="500"></label>
 <label>Public location (city first, e.g. Perth, WA)<input id="property-location" maxlength="200"></label>
+<label>Property time zone<input id="property-timezone" list="timezones" placeholder="Default: {{default_property_timezone}}" maxlength="128"></label>
+<datalist id="timezones"></datalist>
+<small>Use the property's local time zone for check-in dates. Leave blank to use {{default_property_timezone}}.</small>
 <label>Property type<input id="property-type" maxlength="100"></label>
 <label>Price per night<input id="property-price" type="number" min="0.01" max="9999999999.99" step="0.01"></label>
 <label>Currency (three uppercase letters)<input id="property-currency" pattern="[A-Z]{3}" maxlength="3" placeholder="AUD"></label>
@@ -249,14 +252,18 @@ async function checkReadiness(org, propertyId, epoch) {
   byId('readiness-panel').scrollIntoView({block:'nearest'});
   return readiness;
 }
+for (const zone of Intl.supportedValuesOf?.('timeZone') || []) {
+  byId('timezones').append(new Option(zone, zone));
+}
 function showProperty(property = null) {
   byId('readiness-panel').hidden = true;
   editingProperty = property;
   const editable = selectedAdmin && (!property || property.status !== 'ARCHIVED');
   byId('property-form').reset();
-  const fields = {title:'title',description:'description',address:'address',type:'property_type',price:'price_per_night',currency:'currency',guests:'max_guests',mode:'booking_mode',location:'public_location','min-nights':'min_nights','max-nights':'max_nights',preparation:'preparation_nights'};
+  const fields = {title:'title',description:'description',address:'address',type:'property_type',price:'price_per_night',currency:'currency',guests:'max_guests',mode:'booking_mode',location:'public_location',timezone:'timezone','min-nights':'min_nights','max-nights':'max_nights',preparation:'preparation_nights'};
   for (const [id, field] of Object.entries(fields)) byId(`property-${id}`).value = property?.[field] ?? '';
   byId('property-blocked-dates').value = (property?.blocked_dates || []).join('\n');
+  byId('property-timezone').disabled = !!property?.has_booking_history;
   byId('property-blocked-dates').disabled = !!property?.has_booking_history;
   byId('property-preparation').disabled = !!property?.has_booking_history;
   byId('property-images').value = (property?.images || []).join('\n');
@@ -278,7 +285,7 @@ byId('property-form').onsubmit = async event => {
     property_type:optional('type'), price_per_night:optional('price'), currency:optional('currency'),
     max_guests:optional('guests') === null ? null : Number(optional('guests')),
     images:byId('property-images').value.split('\n').map(value => value.trim()).filter(Boolean),
-    booking_mode:optional('mode'), public_location:optional('location'),
+    booking_mode:optional('mode'), public_location:optional('location'), timezone:optional('timezone'),
     min_nights:optional('min-nights') === null ? null : Number(optional('min-nights')),
     max_nights:optional('max-nights') === null ? null : Number(optional('max-nights')),
     preparation_nights:optional('preparation') === null ? null : Number(optional('preparation')),

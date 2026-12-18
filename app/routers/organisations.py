@@ -1,8 +1,10 @@
+from html import escape
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import HTMLResponse
 
+from app.core.config import get_settings
 from app.dependencies.auth import require_authenticated_user
 from app.dependencies.organisation import require_org_admin, require_org_member
 from app.models.auth import CurrentUser
@@ -70,4 +72,5 @@ def get_organisation_admin_context(
 @router.get("/management", response_class=HTMLResponse, include_in_schema=False)
 def management_dashboard() -> HTMLResponse:
     page = Path(__file__).resolve().parents[1] / "templates" / "management.html"
-    return HTMLResponse(page.read_text(encoding="utf-8"))
+    html = page.read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("{{default_property_timezone}}", escape(get_settings().default_property_timezone)))

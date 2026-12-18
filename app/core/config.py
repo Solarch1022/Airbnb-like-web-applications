@@ -1,8 +1,22 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import AfterValidator, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _validate_timezone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError("Use an IANA time zone such as Australia/Perth") from exc
+    return value
+
+
+PropertyTimezone = Annotated[str, Field(min_length=1, max_length=128), AfterValidator(_validate_timezone)]
 
 
 class Settings(BaseSettings):
@@ -39,6 +53,10 @@ class Settings(BaseSettings):
     dynamodb_properties_table_name: str = "properties"
     dynamodb_property_lookup_table_name: str = "property_lookup"
     dynamodb_property_requests_table_name: str = "property_creation_requests"
+    dynamodb_property_nights_table_name: str = "property_nights"
+    dynamodb_bookings_table_name: str = "bookings"
+    dynamodb_booking_requests_table_name: str = "booking_requests"
+    default_property_timezone: PropertyTimezone = "Australia/Perth"
     # Optional endpoint override (e.g. "http://localhost:8000" for DynamoDB Local).
     dynamodb_endpoint_url: str | None = None
     # Auto-create the DynamoDB table on startup if missing (local/dev only).

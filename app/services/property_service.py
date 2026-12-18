@@ -37,7 +37,7 @@ class PropertyReadinessError(ValueError):
         super().__init__("Property configuration is incomplete or invalid")
 
 
-PROVISIONING_FIELDS = {"public_location", "min_nights", "max_nights", "preparation_nights", "blocked_dates"}
+PROVISIONING_FIELDS = {"public_location", "min_nights", "max_nights", "preparation_nights", "blocked_dates", "timezone"}
 SUPPORTED_CURRENCIES = {"AUD", "USD", "EUR", "GBP", "NZD"}
 
 
@@ -91,7 +91,9 @@ class PropertyService:
         self, organisation_id: str, account_id: str, payload: PropertyCreate, idempotency_key: str,
     ) -> Property:
         request_id = sha256(json.dumps([account_id, organisation_id, idempotency_key]).encode()).hexdigest()
-        fingerprint = sha256(payload.model_dump_json().encode()).hexdigest()
+        # Keep the Phase 2 request fingerprint unchanged for callers without a time zone.
+        excluded = {"timezone"} if payload.timezone is None else set()
+        fingerprint = sha256(payload.model_dump_json(exclude=excluded).encode()).hexdigest()
         legacy_fingerprint = None
         if all(getattr(payload, field) in (None, []) for field in PROVISIONING_FIELDS):
             legacy_fingerprint = sha256(payload.model_dump_json(exclude=PROVISIONING_FIELDS).encode()).hexdigest()
@@ -129,7 +131,7 @@ class PropertyService:
         # Fail closed until that workflow exists rather than overwriting reserved nights.
         if property.has_booking_history and any(
             getattr(updated, field) != getattr(property, field)
-            for field in ("blocked_dates", "preparation_nights")
+            for field in ("blocked_dates", "preparation_nights", "timezone")
         ):
             raise PropertyConflictError("Calendar changes on properties with booking history require booking conflict checks")
         if updated.status == PropertyStatus.ACTIVE:

@@ -5,6 +5,8 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from app.core.config import PropertyTimezone
+
 
 def normalise_city(value: str) -> str:
     return " ".join(value.split(",", 1)[0].split()).casefold()
@@ -39,6 +41,7 @@ class PropertyFields(BaseModel):
     max_nights: int | None = Field(default=None, strict=True, ge=1, le=90)
     preparation_nights: int | None = Field(default=None, strict=True, ge=0, le=7)
     blocked_dates: list[date] = Field(default_factory=list, max_length=366)
+    timezone: PropertyTimezone | None = None
 
     @field_validator("blocked_dates", mode="before")
     @classmethod
