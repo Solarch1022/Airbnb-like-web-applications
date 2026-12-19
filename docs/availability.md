@@ -24,7 +24,7 @@ Admins can enter an IANA time zone such as `Australia/Sydney` in `/management`. 
 
 The `property_nights` table has a string partition key `property_id` and a string sort key `night` formatted as `YYYY-MM-DD`. Set `DYNAMODB_PROPERTY_NIGHTS_TABLE_NAME` to override its name. Local startup creates the table with `AUTO_CREATE_TABLE=true`. Provision it before deploying in production.
 
-Each entry represents one actual occupied night. The query reads a strongly consistent range with an extra `preparation_nights` on both sides. For a one-night gap and a confirmed stay from Jan 10 to Jan 13, Jan 9 and Jan 13 are also unavailable. Jan 14 can be the next check-in. Manual blocks affect just the selected nights. This task makes no decision about pending requests.
+Each entry represents one actual occupied night. The query reads a strongly consistent range with an extra `preparation_nights` on both sides. For a one-night gap and a confirmed stay from Jan 10 to Jan 13, Jan 9 and Jan 13 are also unavailable. Jan 14 can be the next check-in. Manual blocks affect just the selected nights. [Pending requests](booking-lifecycle.md) leave dates open until approval. Cancellation releases only the nights owned by that booking.
 
 ## Manual verification
 

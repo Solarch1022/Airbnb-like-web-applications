@@ -1,4 +1,4 @@
-"""INSTANT booking inputs, guest confirmation and private booking snapshot."""
+"""Shared stay inputs, safe API views and private booking snapshots."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -32,11 +32,27 @@ class BookingCreate(BaseModel):
         return AvailabilityQuery(start_date=self.check_in, end_date=self.check_out, guests=self.guests)
 
 
+BookingStatus = Literal["PENDING", "CONFIRMED", "REJECTED", "CANCELLED"]
+BookingTarget = Literal["CONFIRMED", "REJECTED", "CANCELLED"]
+
+
+class BookingAction(BaseModel):
+    """Actions take the actor from authentication and the target from the route."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class BookingCancellation(BookingAction):
+    """Protect a withdrawal submitted from a stale pending-request screen."""
+
+    expected_status: Literal["PENDING", "CONFIRMED"] | None = None
+
+
 class BookingConfirmation(BaseModel):
     booking_id: str
     property_id: str
-    booking_mode: Literal["INSTANT"]
-    status: Literal["CONFIRMED"]
+    booking_mode: Literal["INSTANT", "REQUEST"]
+    status: BookingStatus
     check_in: date
     check_out: date
     nights: int
@@ -48,6 +64,11 @@ class BookingConfirmation(BaseModel):
     created_at: datetime
 
 
+class BookingPage(BaseModel):
+    items: list[BookingConfirmation]
+    next_cursor: str | None = None
+
+
 class Booking(BookingConfirmation):
     guest_id: str
     organisation_id: str
@@ -55,3 +76,9 @@ class Booking(BookingConfirmation):
     max_nights: int
     max_guests: int
     preparation_nights: int
+
+    def as_stay(self) -> AvailabilityQuery:
+        return AvailabilityQuery(start_date=self.check_in, end_date=self.check_out, guests=self.guests)
+
+    def receipt(self) -> BookingConfirmation:
+        return BookingConfirmation.model_validate(self.model_dump())

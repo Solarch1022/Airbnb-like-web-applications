@@ -259,7 +259,7 @@ function showStay(result, stay) {
   if (stay.available && stay.eligible) {
     const duration = stay.nights + (stay.nights === 1 ? ' night' : ' nights');
     messages.push('Estimated total for ' + duration + ' · ' + stay.currency + ' ' + stay.total_price);
-    if (stay.booking_mode === 'REQUEST') messages.push('This listing requires approval. Requests are not available yet.');
+    if (stay.booking_mode === 'REQUEST') messages.push('This listing requires approval. Pending requests do not reserve dates.');
   }
   result.classList.toggle('warn', !stay.available || !stay.eligible);
   result.textContent = messages.join(' ');

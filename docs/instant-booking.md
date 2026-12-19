@@ -6,9 +6,9 @@
 
 Open `/listings?city=Perth` and use [Check availability](availability.md). Anyone can check public listings. **Book now** appears for an available, eligible INSTANT stay. Sign in, review the guest account, dates, guest count and price, then choose **Confirm booking**. Signing in alone creates no reservation.
 
-An active member of the host organisation or a guest outside it can book. Active admins of that organisation cannot book its own listings. Admins of other organisations can book. REQUEST listings support availability checks only.
+An active member of the host organisation or a guest outside it can book. Active admins of that organisation cannot book its own listings. Admins of other organisations can book. For REQUEST listings, use the [booking request and approval API](booking-lifecycle.md).
 
-The page keeps the access token in memory. Copy the confirmation ID before changing dates, rechecking or leaving the page. A successful booking occupies real calendar nights in the selected database. This step does not include payments, booking history screens, cancellations or host approvals.
+The page keeps the access token in memory. Copy the confirmation ID before changing dates, rechecking or leaving the page. A successful booking occupies real calendar nights in the selected database. The [booking lifecycle API](booking-lifecycle.md) supports history, approvals and cancellations. There is no payment integration.
 
 ## Create a booking
 
