@@ -3,89 +3,82 @@
 GitHub: https://github.com/Solarch1022/Airbnb-like-web-applications/issues/15
 Notion: https://app.notion.com/p/3f78a059477280c59a99ff4b1710b806
 
-## Current phase continuation
+[API reference](api-reference.md#properties) · [Property lifecycle diagram](sequence-diagrams.md#property-lifecycle) · [Provisioning and publication](property-provisioning.md)
 
-This document records the 03 increment. Task 04/04a now extends it with ACTIVE/INACTIVE,
-editing outside ARCHIVED, readiness, publication, offline transitions and separate public
-discovery. After PR #20 review, single-record operations use `/properties/{property_id}` and public search uses city. See [the current provisioning contract and manual checklist](property-provisioning.md)
-for those overrides; the historical 03-only scope below does not describe the complete Phase 2 API.
-
-## MVP decisions for this increment
+## Property lifecycle
 
 - Properties belong to an organisation. `created_by` is audit information, not a separate owner permission or platform admin role.
 - Active organisation admins create, edit, archive and delete eligible drafts. Active members read/list all properties in their organisation, including drafts and archived history.
 - Create as `DRAFT` with a title. Details may be completed incrementally; supplied values must be valid. Prices are positive Decimal amounts with at most two fractional digits, normalised to two digits. Currency is an uppercase three-letter code; supported-currency policy is part of provisioning.
-- `booking_mode` may be unset on a draft. There is no implicit INSTANT default. INSTANT and REQUEST are validated and persisted when explicitly supplied. Task 04 must require an explicit valid mode at publication and implement its remaining configuration/readiness rules. Existing-booking snapshots and approval behaviour belong to the booking phases.
-- The archive API supports `DRAFT → ARCHIVED` and preserves records. Archived properties remain readable by members and cannot be edited. There is no publication, reactivation or ownership-transfer endpoint yet.
-- Admins may permanently delete DRAFT or ARCHIVED records only when they were never published and have no booking history. The page offers both Archive (retain the record) and Delete draft (permanently remove it) for eligible drafts. A version-checked transaction removes the property row and writes a permanent deletion marker; it does not remove the original creation request/audit snapshot. Repeated DELETE after success returns 404. No existing user drafts are deleted automatically by this implementation.
-- `published_at` and `has_booking_history` are server-controlled, monotonic history guards. Task 04 must set published_at atomically at first publication. Booking confirmation sets has_booking_history atomically with the night allocations and checks the property version and lifecycle. Pending requests have no allocation and do not freeze calendar settings. Neither field may be cleared by cancellation or archival. A published/booking-referenced property must remain archival-only. See [booking approvals and date release](booking-lifecycle.md) for the current transaction rules. Existing 03 records predate publication/bookings and safely default to unpublished/no history.
-- Management reads always require authentication. Drafts and archived records have no public read route. Task 04 will add separate publication-controlled responses/discovery; management schemas must not be reused as public responses.
-- This is an implementation baseline for review, not a claim that all proposed lifecycle/product decisions were approved by the supervisor.
+- A draft can omit `booking_mode`. Publishing requires an explicit `INSTANT` or `REQUEST` value. Subsequent changes preserve existing [booking snapshots](booking-lifecycle.md).
+- A host admin can archive a DRAFT, ACTIVE or INACTIVE property. Archived properties remain readable by members. They cannot be edited or republished. Use deactivation to take a property offline temporarily.
+- Permanent deletion is limited to a DRAFT or ARCHIVED property that has never been published and has no booking history. The transaction removes the property and its UUID lookup, retains the creation snapshot and writes a deletion marker. A repeated delete returns 404.
+- First publication sets `published_at`. INSTANT confirmation or REQUEST approval sets `has_booking_history` atomically with night allocation. Pending requests leave the calendar unchanged. Neither cancellation nor archival clears these guards.
+- Public discovery uses a [limited guest projection](property-provisioning.md#public-discovery). Draft and archived records are hidden.
 
 ## API
 
-Base: `/organisations/{organisation_id}/properties`
+| Operation | Access | Result |
+| --- | --- | --- |
+| `POST /organisations/{organisation_id}/properties` | Admin | 201 original creation snapshot. Requires `Idempotency-Key`. |
+| `GET /organisations/{organisation_id}/properties` | Member or admin | 200 with `items` and `next_cursor`. Optional `limit` and `cursor`. |
+| `GET /properties/{property_id}` | Member or admin | 200 full management record |
+| `PATCH /properties/{property_id}` | Admin | 200 updated DRAFT, ACTIVE or INACTIVE record. Include `expected_version` in JSON. |
+| `DELETE /properties/{property_id}` | Admin | 200 archived record. Supply `expected_version` in the query. |
+| `DELETE /properties/{property_id}/draft` | Admin | 204 empty body on permanent deletion. Supply `expected_version` in the query. |
 
-| Method | Path | Access | Result |
-|---|---|---|---|
-| POST | base | Admin | 201, original creation snapshot; requires Idempotency-Key |
-| GET | base?limit=20&cursor=... | Member/admin | items + next_cursor |
-| GET | base/{property_id} | Member/admin | Full management record |
-| PATCH | base/{property_id} | Admin | Updated DRAFT; requires expected_version in body |
-| DELETE | base/{property_id}?expected_version=1 | Admin | Archived record; HTTP 200, no physical deletion |
-| DELETE | base/{property_id}/draft?expected_version=1 | Admin | Permanently delete an eligible draft; HTTP 204 with empty body |
-
-Create example:
+Example draft body
 
 ```json
 {"title":"Perth apartment","price_per_night":"120.50","currency":"AUD","max_guests":2,"booking_mode":"REQUEST","images":["https://example.com/apartment.jpg"]}
 ```
 
-PATCH example:
+Example update body
 
 ```json
 {"description":"Near the city centre","expected_version":1}
 ```
 
-Editable fields: title, description, address, property_type, price_per_night, currency,
-max_guests, images and booking_mode. Omitted PATCH fields remain unchanged. Explicit
-null clears optional fields; title and images cannot be null (use [] to clear images).
-Unknown fields and client-controlled identity, organisation, creator, status, timestamps
-or version/history guards are rejected. `expected_version` is the concurrency precondition, not a
-replacement version. Prices use exact decimal strings in JSON and storage. Image
-references accept HTTP/HTTPS URLs only, up to 20; no upload, fetching or image-content
-verification is implemented in 03.
+Editable fields include `title`, `description`, `address`, `public_location`, `property_type`,
+`price_per_night`, `currency`, `max_guests`, `images`, `booking_mode`, `min_nights`,
+`max_nights`, `preparation_nights`, `blocked_dates` and `timezone`. PATCH requires at least
+one change and a positive `expected_version`. Omitted fields keep their previous values.
+Optional fields may be cleared with null where lifecycle rules allow. Title and both
+lists reject null. Use `[]` to clear a list. ACTIVE properties must remain ready.
+Confirmation locks the calendar fields described in [provisioning](property-provisioning.md#lifecycle).
+
+Clients cannot set identity, ownership, lifecycle, timestamps or history flags. The
+server stores prices as decimal strings. The `images` list allows up to 20 HTTP or
+HTTPS URLs. The API validates references without fetching or uploading images.
 
 ## Permission and error policy
 
-Identity → active organisation membership → actual scoped property lookup → admin
-requirement for writes. IDs are always looked up with both organisation_id and
-property_id. A property ID from another organisation therefore returns the same
-404 as a missing ID in an accessible organisation.
+The server authenticates the caller. For list and create it checks the organisation in
+the path. For individual records it resolves the property UUID first, then checks
+membership in the stored host organisation and the required role.
 
-- 401: invalid/missing authentication.
-- 403: inaccessible/inactive organisation, missing/inactive membership, insufficient role, or permission revoked before a transaction commits.
-- 404: property absent from the permitted organisation.
-- 409: stale version, attempted edit of an archive, ineligible draft deletion (published/booking history), changed payload with a reused key, or retryable transaction conflict.
-- 410: original POST key refers to a permanently deleted draft. Use a new key only when intentionally creating a new property.
-- 422: invalid payload, missing idempotency key/version, invalid limit/cursor.
-- Operational database errors propagate; they are not disguised as permission/conflict errors.
+- 401 indicates missing or invalid authentication.
+- 403 covers denied organisation routes, a member attempting an admin write or permission revoked before commit.
+- 404 conceals missing or inaccessible individual records.
+- 409 covers a stale version, attempted edit of an archive, ineligible draft deletion (published/booking history), changed payload with a reused key, or retryable transaction conflict.
+- 410 means the original POST key refers to a permanently deleted draft. Use a new key only when intentionally creating a new property.
+- 422 covers invalid input, a missing idempotency key or version, or invalid pagination parameters.
+- Unexpected database failures propagate to the application.
 
 ## Persistence, retries and concurrency
 
 - `properties`: partition key organisation_id, sort key property_id (Strings).
 - `property_creation_requests`: partition key request_id (String).
-- Table names are configurable by DYNAMODB_PROPERTIES_TABLE_NAME and DYNAMODB_PROPERTY_REQUESTS_TABLE_NAME.
+- `property_lookup` resolves `property_id` to its organisation and indexes public cities. Table names use `DYNAMODB_PROPERTIES_TABLE_NAME`, `DYNAMODB_PROPERTY_REQUESTS_TABLE_NAME` and `DYNAMODB_PROPERTY_LOOKUP_TABLE_NAME`.
 - Local startup creates tables when AUTO_CREATE_TABLE=true outside production. Production tables require separate provisioning.
 - Listing uses a consistent Query with limit 1–100. The response cursor wraps the last key and organisation; it must be reused unchanged with the same organisation. It is not an authorisation token. Archived rows remain in the management list. Pages are not a frozen snapshot of concurrent changes.
-- Creation keys use the Phase 1 syntax (1–128 ASCII letters/digits/dot/underscore/colon/hyphen), scoped to caller + organisation. Keep the same key and normalised payload when retrying. A transaction writes the property and creation response together. Replays return the original creation snapshot even after edits/archive; GET returns the latest state. After permanent deletion, replays of the original creation key return 410 instead of resurrecting or returning a successful snapshot. The deletion marker shares the requests table under a separate `deleted:<organisation_id>:<property_id>` key; existing creation records remain compatible without a table migration. Records have no TTL. Normalisation strips surrounding whitespace and fixes the price scale; image order remains meaningful.
-- Every mutation transaction checks ACTIVE account, ACTIVE organisation and ACTIVE admin membership. Updates condition on the existing DRAFT and expected version before replacing the row; successful edits/archive increment version once. Concurrent edit/archive attempts from the same snapshot have at most one winner.
+- Creation keys use the Phase 1 syntax (1–128 ASCII letters/digits/dot/underscore/colon/hyphen), scoped to caller + organisation. Keep the same key and normalised payload when retrying. A transaction writes the property, UUID lookup and creation response together. Replays return the original creation snapshot even after edits/archive; GET returns the latest state. After permanent deletion, replays of the original creation key return 410 instead of resurrecting or returning a successful snapshot. The deletion marker shares the requests table under a separate `deleted:<organisation_id>:<property_id>` key; existing creation records remain compatible without a table migration. Records have no TTL. Normalisation strips surrounding whitespace and fixes the price scale; image order remains meaningful.
+- Every mutation transaction checks ACTIVE account, ACTIVE organisation and ACTIVE admin membership. Updates check the stored source status and expected version. Each successful edit or change to ARCHIVED increments the version once. Concurrent edit/archive attempts from the same snapshot have at most one winner.
 - Repeating archive with the current archived version returns the same record. A stale version returns 409, including when another call already archived it; reload before retrying. Existing booking data is never mutated.
 
 ## Management page
 
-Use the existing `/management` sign-in and organisation selection. Admins see Create
-property, Edit, Archive and Delete draft for eligible DRAFT records; archived drafts offer View and Delete draft. Members see View only. List pagination uses Load more. The form
+Sign in at `/management` and choose an organisation. Admins can create drafts, edit and publish eligible properties, take active listings offline, archive records and delete eligible drafts. Members have read-only access. List pagination uses Load more. The form
 retains entered values after failures. Reload properties closes the editor; reopen the
 latest record after 409. Confirm permanent deletion before submitting; canceling the confirmation makes no request. Archive has its own confirmation explaining that the record and history are retained; Delete draft confirms irreversible removal. UI content uses textContent,
 not HTML insertion. Changing organisation discards the visible editor and suppresses
@@ -141,21 +134,12 @@ organisation scope. Skips are not proof of passing database checks.
    one property. Change the payload using that key: 409. Try list?limit=1 and follow
    next_cursor; another organisation's properties must never appear.
 7. Anonymous management APIs must return 401. No draft should be publicly readable
-   or bookable. Publication and booking acceptance remain for tasks 04 and 05–08.
-
-## Commit boundary
-
-This increment includes Notion 03 plus the property-permission portion of 01. Keep
-01's booking permissions tracked for later phases. After manual verification, a
-suggested commit is `feat(property): implement organisation-scoped property CRUD`.
-Complete 04/04a in subsequent commits on the same Issue #15 branch; open the Phase 2
-PR only after the whole phase meets its acceptance criteria.
-
+   or bookable. Continue with [publication and public discovery](property-provisioning.md#manual-review).
 
 ## Draft deletion acceptance
 
 - Only an active admin of the actual organisation may delete, with the current expected_version.
 - The transaction rechecks account, organisation, membership, version, allowed status, absent published_at and absent/false has_booking_history.
 - Editing or acquiring a publication/booking reference concurrently prevents stale deletion. Failed deletion leaves both the property and its creation retry behaviour intact.
-- The property row is removed; a deletion marker and original creation snapshot remain for retry/audit consistency. There is no application restore action.
-- Old archived drafts created before the history fields existed can be removed without migration. The code does not remove the two existing manual-test drafts; the user can select which to keep.
+- The property and lookup rows are removed. The deletion marker and creation snapshot remain for retry and audit. There is no application restore action.
+- Older archived drafts without history fields remain eligible if never published or booked.

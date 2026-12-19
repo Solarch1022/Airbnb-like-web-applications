@@ -10,7 +10,7 @@ GitHub phase: #14
 - Roles are `admin` and `member`; neither grants platform-wide administrator access.
 - Organisation names may repeat; IDs identify organisations.
 - Invitations and self-service joining of an existing organisation are outside this MVP. Memberships from a future authorised invitation flow can use the same schema/dependencies. There is no public role-assignment endpoint.
-- Creating an organisation requires `Idempotency-Key` (1–128 ASCII letters, digits, `.`, `_`, `:`, `-`). Reuse the same key and normalised payload on retries. Reusing a key with different details returns 409. Keys are scoped to the caller and records persist without expiry. Replays return 201 with the original context while membership and organisation remain active.
+- Creating an organisation requires `Idempotency-Key` (1–128 ASCII letters, digits, `.`, `_`, `:`, `-`). Reuse the same key and normalised payload on retries. Reusing a key with different details returns 409. Keys are scoped to the caller and records persist without expiry. The server re-reads the original organisation and current membership on replay. Active contexts return 201. Lost access returns 403.
 
 ## API
 
@@ -36,7 +36,7 @@ Creation body: `{"name":"My Organisation"}`. Extra fields such as `role`, `creat
 
 Membership and role are checked separately for each requested organisation. Inactive/missing organisations and inactive/missing memberships return a generic 403. Invalid authentication returns 401. Database operational failures are not converted into permission failures.
 
-Property and booking permissions remain in phases 2–4. No property count is invented before the property model exists.
+See the [permission matrix](permission-matrix.md) for property and booking permissions and the [organisation sequence](sequence-diagrams.md#organisation-access) for creation and retry.
 
 ## Persistence and recovery
 
@@ -52,7 +52,7 @@ With `AUTO_CREATE_TABLE=true` outside production, startup creates these tables a
 
 ## Management page
 
-Open `/management` on the running API server. Sign in with an existing account, choose an organisation or create one, then see the selected context. Admins see first-property guidance; members see a message directing them to their admin. Property creation itself belongs to task 03 and is visibly marked as forthcoming.
+Open `/management` on the running API server. Sign in with an existing account, choose an organisation or create one, then see the selected context. Admins can [create and manage properties](property-management.md) and [publish complete listings](property-provisioning.md). Ordinary members can view the property list and details.
 
 Tokens remain in page memory only; reload/sign-out clears local access. Page sign-out does not revoke the existing server session. An expired access token requires signing in again; automatic refresh/session revocation are outside this change. A failed create submission retains its retry key in page memory for another attempt with the same name; callers needing retries across reloads must retain their key.
 

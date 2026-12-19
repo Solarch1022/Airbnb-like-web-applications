@@ -4,6 +4,8 @@
 
 The API exposes **36 OpenAPI operations** across 24 business operations, six authentication operations, four example item operations and two service endpoints. The two HTML pages are outside the schema.
 
+Compare the [request and response guide](api-reference.md) with the [sequence diagrams](sequence-diagrams.md) for the order of checks and writes.
+
 ## Business operations
 
 Each cell gives the expected HTTP status for an independent request. Use a valid payload, the current version, a fresh idempotency key where required and a resource in the correct starting state. Test each destructive action on a separate fixture.
@@ -84,7 +86,7 @@ FastAPI resolves access through route dependencies. [Application setup](../app/m
 
 ## Local setup and verification
 
-Run these commands from the repository root with the project virtual environment installed.
+On a fresh checkout, follow [local setup](../README.md#local-setup) for dependencies, a local signing key and table bootstrap. The commands below assume an existing virtual environment and the same local shell settings.
 Use DynamoDB Local on port 8000. Leave the API port 8080 for Uvicorn.
 
 ### Prepare or check the four demo accounts

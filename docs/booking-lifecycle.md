@@ -35,9 +35,9 @@ Use the JWT access token from `POST /auth/refresh` as a Bearer token. The server
 
 Both submissions use the [same body and Idempotency-Key rules](instant-booking.md#create-a-booking). A retry with the same guest, mode, key and details returns the **original receipt** with HTTP 200. A key reused for different details or another mode returns 409. To see current status after an action, use GET by booking ID.
 
-Approval and rejection take no body. For cancellation, send the last status seen by the caller, for example `{"expected_status":"PENDING"}` to withdraw or `{"expected_status":"CONFIRMED"}` to cancel a stay. This optional guard prevents an old withdrawal from cancelling a request already approved by the time it reaches the API. Omitting it acts on the current state. A retry of an already completed transition returns 200 while the booking is in the requested target state. A conflicting transition returns 409. Repeated cancellation never releases nights again.
+Approval and rejection accept an omitted body or `{}`. Extra fields return 422. For cancellation, send the last status seen by the caller, for example `{"expected_status":"PENDING"}` to withdraw or `{"expected_status":"CONFIRMED"}` to cancel a stay. This optional guard prevents an old withdrawal from cancelling a request already approved by the time it reaches the API. Omitting it acts on the current state. A retry of an already completed transition returns 200 while the booking is in the requested target state. A conflicting transition returns 409. Repeated cancellation never releases nights again.
 
-Both lists support `status`, `limit` (1–100, default 20) and `cursor`. They return `items` and `next_cursor` in newest-first order. Continue until `next_cursor` is null, even if a filtered page is empty. New bookings may briefly lag in the index. Detail reads are strongly consistent. Guest and admin IDs are excluded from receipts.
+Both lists support `status`, `limit` (1–100, default 20) and `cursor`. They return `items` and `next_cursor` in newest-first order. Reuse the cursor only for the same guest or host scope and status filter. Continue until `next_cursor` is null, even if a filtered page is empty. New bookings may briefly lag in the index. Detail reads are strongly consistent. Guest and admin IDs are excluded from receipts.
 
 | Status | Meaning |
 | --- | --- |
@@ -54,6 +54,8 @@ The existing `bookings` table stores both modes. The existing `booking_requests`
 Submission checks the property version and mode. Pending requests leave the calendar and allocation history unchanged. Approval retains the original price, currency and request mode, including after a mode or rate change. It rechecks listing visibility, capacity, stay length, dates and preparation rules. A change of time zone requires a new request. The transaction checks permissions, the PENDING record and property version, conditionally inserts the nights and marks the booking CONFIRMED. A 90-night approval uses 97 actions.
 
 Cancellation of a confirmed stay advances the property version, updates the booking and deletes each occupied night only if its `booking_id` still matches. One failed condition rolls back the entire transaction. The booking history guard stays set. Rejection and withdrawal of pending requests do not touch nights. The calendar continues to respect manual blocks and preparation rules.
+
+See the [REQUEST sequence](sequence-diagrams.md#request-approval) and [cancellation sequence](sequence-diagrams.md#cancellation-and-rebooking) for the corresponding Postman steps.
 
 ## Local acceptance
 
