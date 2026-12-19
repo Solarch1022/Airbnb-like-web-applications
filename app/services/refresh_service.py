@@ -1,12 +1,14 @@
-from app.models.auth import SessionStatus
 from datetime import datetime, timezone
 
 from fastapi import Depends
 
+from app.dao.account_dao import AccountDAO, get_account_dao
 from app.dao.session_dao import (
     SessionDAO,
     get_session_dao,
 )
+from app.models.account import AccountStatus
+from app.models.auth import SessionStatus
 from app.services.token_service import (
     TokenService,
     get_token_service,
@@ -19,9 +21,11 @@ class RefreshService:
         self,
         session_dao: SessionDAO,
         token_service: TokenService,
+        account_dao: AccountDAO,
     ) -> None:
         self._session_dao = session_dao
         self._token_service = token_service
+        self._account_dao = account_dao
 
     def refresh(
         self,
@@ -50,17 +54,27 @@ class RefreshService:
                 "Session identity does not match"
             )
 
-        if session.expires_at <= datetime.now(timezone.utc):
+        if session.expires_at.tzinfo is None or session.expires_at <= datetime.now(timezone.utc):
             raise ValueError(
                 "Session has expired"
             )
+
+        account = self._account_dao.get_account(session.account_id)
+        if (
+            account is None
+            or account.id != session.account_id
+            or account.status != AccountStatus.ACTIVE
+        ):
+            raise ValueError("Invalid account")
 
         return self._token_service.create_access_token(
             account_id=session.account_id,
             session_id=session.id,
         )
 
+
 def get_refresh_service(
+    account_dao: AccountDAO = Depends(get_account_dao),
     session_dao: SessionDAO = Depends(
         get_session_dao
     ),
@@ -71,4 +85,5 @@ def get_refresh_service(
     return RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=account_dao,
     )

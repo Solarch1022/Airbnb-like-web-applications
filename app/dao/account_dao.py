@@ -66,6 +66,7 @@ class AccountDAO:
         response = self._client.get_item(
             TableName=self._table_name,
             Key={"id": {"S": account_id}},
+            ConsistentRead=True,
         )
 
         item = response.get("Item")

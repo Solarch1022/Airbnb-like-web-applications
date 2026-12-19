@@ -2,6 +2,7 @@ import pytest
 
 from datetime import datetime, timedelta, timezone
 
+from app.models.account import Account, AccountStatus
 from app.models.auth import Session, SessionStatus
 from app.services.token_service import TokenService
 from app.services.refresh_service import RefreshService
@@ -10,6 +11,22 @@ from app.services.refresh_service import RefreshService
 TEST_SECRET = (
     "test-secret-key-that-is-at-least-32-bytes-long"
 )
+
+
+class FakeAccountDAO:
+    def __init__(self):
+        now = datetime.now(timezone.utc)
+        self.account = Account(
+            id="account-001",
+            email="guest@example.com",
+            status=AccountStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def get_account(self, account_id: str) -> Account | None:
+        assert account_id == "account-001"
+        return self.account
 
 
 class FakeSessionDAO:
@@ -54,6 +71,7 @@ def test_refresh_returns_access_token_for_valid_session():
     service = RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=FakeAccountDAO(),
     )
 
     access_token = service.refresh(
@@ -87,6 +105,7 @@ def test_refresh_rejects_missing_session():
     service = RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=FakeAccountDAO(),
     )
 
     with pytest.raises(
@@ -128,6 +147,7 @@ def test_refresh_rejects_inactive_session():
     service = RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=FakeAccountDAO(),
     )
 
     with pytest.raises(
@@ -169,6 +189,7 @@ def test_refresh_rejects_account_identity_mismatch():
     service = RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=FakeAccountDAO(),
     )
 
     with pytest.raises(
@@ -210,6 +231,7 @@ def test_refresh_rejects_expired_session():
     service = RefreshService(
         session_dao=session_dao,
         token_service=token_service,
+        account_dao=FakeAccountDAO(),
     )
 
     with pytest.raises(
@@ -219,3 +241,36 @@ def test_refresh_rejects_expired_session():
         service.refresh(
             refresh_token=refresh_token
         )
+
+
+@pytest.mark.parametrize("state", [
+    "missing", "mismatched", "deactivated", "deleted", "pending_setup", "unverified",
+])
+def test_refresh_rechecks_account_after_token_issuance(state):
+    accounts = FakeAccountDAO()
+    sessions = FakeSessionDAO()
+    now = datetime.now(timezone.utc)
+    session = Session(
+        id="session-001",
+        account_id=accounts.account.id,
+        status=SessionStatus.ACTIVE,
+        created_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    sessions.sessions[session.id] = session
+    tokens = TokenService(secret_key=TEST_SECRET)
+    service = RefreshService(
+        session_dao=sessions, token_service=tokens, account_dao=accounts,
+    )
+    refresh_token = tokens.create_refresh_token(session.account_id, session.id)
+    assert tokens.verify_access_token(service.refresh(refresh_token))["account_id"] == session.account_id
+
+    if state == "missing":
+        accounts.account = None
+    elif state == "mismatched":
+        accounts.account.id = "another-account"
+    else:
+        accounts.account.status = AccountStatus(state)
+
+    with pytest.raises(ValueError, match="Invalid account"):
+        service.refresh(refresh_token)
