@@ -4,9 +4,14 @@ from functools import lru_cache
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 from app.core.config import Settings, get_settings
 from app.models.auth import Session
+
+
+class InvalidRegistration(ValueError):
+    """The registration token or the pending account is no longer valid."""
 
 
 class CompleteSignupTransactionDAO:
@@ -154,9 +159,17 @@ class CompleteSignupTransactionDAO:
             }
         )
 
-        self._client.transact_write_items(
-            TransactItems=transact_items
-        )
+        try:
+            self._client.transact_write_items(TransactItems=transact_items)
+        except ClientError as exc:
+            # A concurrent signup may have consumed the account or token.
+            # Session collisions and infrastructure errors must still surface.
+            reasons = exc.response.get("CancellationReasons", [])
+            if exc.response["Error"]["Code"] == "TransactionCanceledException" and any(
+                reason.get("Code") == "ConditionalCheckFailed" for reason in reasons[:2]
+            ):
+                raise InvalidRegistration("Registration already consumed") from exc
+            raise
 
 
 @lru_cache

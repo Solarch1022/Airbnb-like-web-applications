@@ -24,6 +24,7 @@ from app.models.auth import (
 )
 from app.services.complete_signup_service import (
     CompleteSignupService,
+    InvalidRegistration,
     get_complete_signup_service,
 )
 from app.services.signup_service import SignupService, get_signup_service
@@ -88,6 +89,7 @@ def verify_signup(
 @router.post(
     "/complete-signup",
     response_model=CompleteSignupResponse,
+    responses={401: {"description": "Invalid or expired registration token"}},
     status_code=status.HTTP_200_OK,
 )
 def complete_signup(
@@ -96,12 +98,18 @@ def complete_signup(
         get_complete_signup_service
     ),
 ) -> CompleteSignupResponse:
-    refresh_token = service.complete_signup(
-        registration_token=payload.registration_token,
-        password=payload.password,
-        first_name=payload.first_name,
-        last_name=payload.last_name,
-    )
+    try:
+        refresh_token = service.complete_signup(
+            registration_token=payload.registration_token,
+            password=payload.password,
+            first_name=payload.first_name,
+            last_name=payload.last_name,
+        )
+    except (jwt.InvalidTokenError, InvalidRegistration) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired registration token",
+        ) from exc
 
     return CompleteSignupResponse(
         message="Signup completed",
@@ -138,6 +146,7 @@ def login(
 @router.post(
     "/refresh",
     response_model=RefreshResponse,
+    responses={401: {"description": "Invalid or expired refresh credentials"}},
 )
 def refresh(
     request: RefreshRequest,
@@ -152,7 +161,7 @@ def refresh(
     except (ValueError, jwt.InvalidTokenError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail="Invalid or expired refresh credentials",
         ) from exc
 
     return RefreshResponse(

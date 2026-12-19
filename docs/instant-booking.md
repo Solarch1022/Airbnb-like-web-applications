@@ -54,7 +54,9 @@ Local startup with `AUTO_CREATE_TABLE=true` creates two tables with string parti
 
 The service reads the listing version and checks the calendar, including preparation nights on both sides. One DynamoDB transaction then checks the account, organisation and role, verifies ACTIVE status, INSTANT mode and the property version, advances that version and sets `has_booking_history`. It inserts the booking snapshot, replay receipt and one conditional `property_nights` row for each night in `[check_in, check_out)`. A 90-night stay uses 96 actions. A failed condition leaves no partial reservation.
 
-Preparation gaps are derived from occupied nights. Every allocation and any future release must advance the same property version atomically. That way a concurrent stay on an adjacent date forces a fresh check. The service retries contention up to four attempts. The saved booking retains its original guest, organisation, mode, dates, price, time zone and stay rules. Public checks reveal only which requested nights are unavailable.
+Preparation gaps are derived from occupied nights. Both allocation and release advance the same property version atomically. That way a concurrent stay on an adjacent date forces a fresh check. The service retries contention up to four attempts. The saved booking retains its original guest, organisation, mode, dates, price, time zone and stay rules. Public checks reveal only which requested nights are unavailable.
+
+The [A56 sequence](sequence-diagrams.md#instant-booking) shows competing writes. Follow [A64–A71](sequence-diagrams.md#cancellation-and-rebooking) to check cancellation retries after rebooking.
 
 ## Manual checks
 

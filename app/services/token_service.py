@@ -54,18 +54,7 @@ class TokenService:
         self,
         token: str,
     ) -> dict:
-        payload = jwt.decode(
-            token,
-            self._secret_key,
-            algorithms=["HS256"],
-        )
-
-        if payload.get("purpose") != "registration":
-            raise jwt.InvalidTokenError(
-                "Invalid token purpose"
-            )
-
-        return payload
+        return self._verify(token, "registration", ("account_id", "email", "jti"))
 
     def create_refresh_token(
         self,
@@ -95,18 +84,7 @@ class TokenService:
         self,
         token: str,
     ) -> dict:
-        payload = jwt.decode(
-            token,
-            self._secret_key,
-            algorithms=["HS256"],
-        )
-
-        if payload.get("purpose") != "refresh":
-            raise jwt.InvalidTokenError(
-                "Invalid token purpose"
-            )
-
-        return payload
+        return self._verify(token, "refresh", ("account_id", "session_id", "jti"))
 
     def create_access_token(
         self,
@@ -135,28 +113,25 @@ class TokenService:
         self,
         token: str,
     ) -> dict:
-        payload = jwt.decode(
-            token,
-            self._secret_key,
-            algorithms=["HS256"],
-            options={
-                "require": [
-                    "account_id",
-                    "session_id",
-                    "purpose",
-                    "iat",
-                    "exp",
-                ],
-            },
-        )
+        return self._verify(token, "access", ("account_id", "session_id"))
 
-        if payload["purpose"] != "access":
-            raise jwt.InvalidTokenError(
-                "Invalid token purpose"
+    def _verify(self, token: str, purpose: str, identity: tuple[str, ...]) -> dict:
+        try:
+            payload = jwt.decode(
+                token,
+                self._secret_key,
+                algorithms=["HS256"],
+                options={"require": ["purpose", "iat", "exp"]},
             )
+        except (TypeError, OverflowError) as exc:
+            # Invalid date claim types can fail conversion inside the decoder.
+            raise jwt.InvalidTokenError("Invalid token timestamp") from exc
 
-        for field in ("account_id", "session_id"):
-            value = payload[field]
+        if payload["purpose"] != purpose:
+            raise jwt.InvalidTokenError("Invalid token purpose")
+
+        for field in identity:
+            value = payload.get(field)
             if not isinstance(value, str) or not value.strip():
                 raise jwt.InvalidTokenError(
                     "Invalid token identity"

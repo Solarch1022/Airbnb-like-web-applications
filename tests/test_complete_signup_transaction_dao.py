@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+from botocore.exceptions import ClientError
+
 from app.models.auth import Session, SessionStatus
 
 from app.dao.complete_signup_transaction_dao import (
     CompleteSignupTransactionDAO,
+    InvalidRegistration,
 )
 
 
@@ -369,3 +373,19 @@ def test_complete_signup_does_not_overwrite_existing_session():
         session_put["ConditionExpression"]
         == "attribute_not_exists(id)"
     )
+
+
+@pytest.mark.parametrize("index, expected", [(0, InvalidRegistration), (1, InvalidRegistration), (2, ClientError)])
+def test_only_account_and_token_conditions_indicate_an_invalid_registration(index, expected):
+    class CancelledSignup:
+        def transact_write_items(self, TransactItems):
+            reasons = [{"Code": "None"} for _ in TransactItems]
+            reasons[index] = {"Code": "ConditionalCheckFailed"}
+            raise ClientError({
+                "Error": {"Code": "TransactionCanceledException"},
+                "CancellationReasons": reasons,
+            }, "TransactWriteItems")
+
+    dao = make_complete_signup_dao(CancelledSignup())
+    with pytest.raises(expected):
+        dao.complete_signup("account-001", "token-jti-001", "Alice", "Test", "hash", make_session())

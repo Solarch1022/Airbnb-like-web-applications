@@ -11,6 +11,7 @@ from app.dao.registration_token_dao import (
 )
 from app.dao.complete_signup_transaction_dao import (
     CompleteSignupTransactionDAO,
+    InvalidRegistration,
     get_complete_signup_transaction_dao,
 )
 from app.services.token_service import (
@@ -65,12 +66,16 @@ class CompleteSignupService:
         )
 
         if stored_token is None:
-            raise ValueError(
+            raise InvalidRegistration(
                 "Registration token is not recognized"
             )
 
-        if stored_token.status != RegistrationTokenStatus.ACTIVE:
-            raise ValueError(
+        if (
+            stored_token.status != RegistrationTokenStatus.ACTIVE
+            or stored_token.expires_at.tzinfo is None
+            or stored_token.expires_at <= datetime.now(timezone.utc)
+        ):
+            raise InvalidRegistration(
                 "Registration token is not active"
             )
 
@@ -79,7 +84,7 @@ class CompleteSignupService:
             or str(stored_token.email).lower()
             != payload["email"].lower()
         ):
-            raise ValueError(
+            raise InvalidRegistration(
                 "Registration token identity does not match"
             )
 
@@ -88,17 +93,17 @@ class CompleteSignupService:
         )
 
         if account is None:
-            raise ValueError(
+            raise InvalidRegistration(
                 "Account does not exist"
             )
 
         if account.status != AccountStatus.PENDING_SETUP:
-            raise ValueError(
+            raise InvalidRegistration(
                 "Account is not pending setup"
             )
 
         if account.id != payload["account_id"]:
-            raise ValueError(
+            raise InvalidRegistration(
                 "Account identity does not match"
             )
 

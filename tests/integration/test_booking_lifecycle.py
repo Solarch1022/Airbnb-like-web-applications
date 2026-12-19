@@ -6,6 +6,7 @@ from itertools import count
 from threading import Barrier
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 
 from app.models.organisation import OrganisationCreate
 from app.models.property import PropertyUpdate
@@ -295,3 +296,128 @@ def test_pending_approval_loses_to_new_instant_booking(booking_context, property
     assert set(allocations(db, settings)) == {"2099-01-12", "2099-01-13", "2099-01-14"}
     assert guest.post(path + "/cancel").status_code == 200
     assert len(allocations(db, settings)) == 3
+
+
+@pytest.mark.parametrize("mode,send", [("INSTANT", book), ("REQUEST", submit)])
+def test_archive_preserves_future_stay_until_guest_cancels(booking_context, property_context, mode, send):
+    _, settings, client = booking_context
+    properties, service, org, db, *_ = property_context
+    pid = publish(service, org, booking_mode=mode).property_id
+    admin, guest = client("alice"), client("bob")
+    created = send(guest, pid)
+    assert created.status_code == 201
+    booking_id = created.json()["booking_id"]
+    path = f"/bookings/{booking_id}"
+    if mode == "REQUEST":
+        assert admin.post(path + "/approve").status_code == 200
+    confirmed = guest.get(path).json()
+    assert confirmed["status"] == "CONFIRMED"
+    expected = {f"2099-01-{day}": booking_id for day in (10, 11, 12)}
+    assert allocations(db, settings) == expected
+
+    listing = f"/properties/{pid}"
+    current = properties.get_property(org, pid)
+    archived = admin.delete(listing, params={"expected_version": current.version})
+    assert archived.status_code == 200 and archived.json()["status"] == "ARCHIVED"
+    assert guest.get("/public" + listing).status_code == 404
+    assert send(client("carol"), pid, start=20).status_code == 404
+    version = archived.json()["version"]
+    assert admin.delete(listing + "/draft", params={"expected_version": version}).status_code == 409
+    assert guest.get(path).json() == confirmed
+    assert allocations(db, settings) == expected
+
+    assert guest.post(path + "/cancel", json={"expected_status": "CONFIRMED"}).status_code == 200
+    assert guest.get(path).json() == {**confirmed, "status": "CANCELLED"}
+    assert not allocations(db, settings)
+    history = properties.get_property(org, pid)
+    assert history.status == "ARCHIVED" and history.has_booking_history
+    assert admin.delete(listing + "/draft", params={"expected_version": history.version}).status_code == 409
+
+
+def timeout_on_transaction(monkeypatch, db, committed):
+    """Simulate the API losing the database response before or after a real write."""
+    write = db.transact_write_items
+
+    def timeout(**kwargs):
+        if committed:
+            write(**kwargs)
+        raise ReadTimeoutError(endpoint_url=db.meta.endpoint_url)
+
+    monkeypatch.setattr(db, "transact_write_items", timeout)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["before-write", "after-commit"])
+@pytest.mark.parametrize("mode,send,status", [
+    ("INSTANT", book, "CONFIRMED"),
+    ("REQUEST", submit, "PENDING"),
+])
+def test_submission_timeout_recovery(booking_context, property_context, monkeypatch, committed, mode, send, status):
+    dao, settings, client = booking_context
+    properties, service, org, db, *_ = property_context
+    active = publish(service, org, booking_mode=mode, preparation_nights=0)
+    pid, guest = active.property_id, client("bob")
+
+    with monkeypatch.context() as patch:
+        timeout_on_transaction(patch, db, committed)
+        failed = send(guest, pid, key="same-intent")
+    assert failed.status_code == 503 and failed.headers["retry-after"] == "1"
+
+    # A 503 alone cannot tell the caller whether the original transaction committed.
+    bookings = rows(db, settings.dynamodb_bookings_table_name)
+    receipts = rows(db, settings.dynamodb_booking_requests_table_name)
+    assert len(bookings) == len(receipts) == int(committed)
+    allocated = committed and mode == "INSTANT"
+    assert properties.get_property(org, pid).version == active.version + int(allocated)
+    assert len(allocations(db, settings)) == (3 if allocated else 0)
+
+    retry = send(guest, pid, key="same-intent")
+    assert retry.status_code == (200 if committed else 201)
+    result = retry.json()
+    assert result["status"] == status
+    if committed:
+        assert result["booking_id"] == bookings[0]["booking_id"]["S"]
+        assert rows(db, settings.dynamodb_booking_requests_table_name) == receipts
+    assert len(rows(db, settings.dynamodb_bookings_table_name)) == 1
+    receipt, = rows(db, settings.dynamodb_booking_requests_table_name)
+    assert dao.get_request(receipt["request_id"]["S"])["confirmation"] == result
+    expected = {f"2099-01-{day}": result["booking_id"] for day in (10, 11, 12)}
+    assert allocations(db, settings) == (expected if mode == "INSTANT" else {})
+    assert properties.get_property(org, pid).version == active.version + int(mode == "INSTANT")
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["before-write", "after-commit"])
+@pytest.mark.parametrize("source,action,target", [
+    ("PENDING", "approve", "CONFIRMED"),
+    ("PENDING", "reject", "REJECTED"),
+    ("PENDING", "cancel", "CANCELLED"),
+    ("CONFIRMED", "cancel", "CANCELLED"),
+])
+def test_action_timeout_recovery(booking_context, property_context, monkeypatch, committed, source, action, target):
+    _, settings, client = booking_context
+    properties, service, org, db, *_ = property_context
+    pid = publish(service, org, booking_mode="REQUEST").property_id
+    admin, guest = client("alice"), client("bob")
+    path = pending(guest, pid)
+    if source == "CONFIRMED":
+        assert admin.post(path + "/approve").status_code == 200
+    before = properties.get_property(org, pid)
+    original = guest.get(path).json()
+    actor = guest if action == "cancel" else admin
+    payload = {"expected_status": source} if action == "cancel" else {}
+    expected = {f"2099-01-{day}": original["booking_id"] for day in (10, 11, 12)}
+
+    def check_state(status):
+        assert guest.get(path).json() == {**original, "status": status}
+        assert allocations(db, settings) == (expected if status == "CONFIRMED" else {})
+        occupancy_changed = (source == "CONFIRMED") != (status == "CONFIRMED")
+        assert properties.get_property(org, pid).version == before.version + int(occupancy_changed)
+
+    with monkeypatch.context() as patch:
+        timeout_on_transaction(patch, db, committed)
+        failed = actor.post(path + "/" + action, json=payload)
+    assert failed.status_code == 503 and failed.headers["retry-after"] == "1"
+    check_state(target if committed else source)
+
+    retry = actor.post(path + "/" + action, json=payload)
+    assert retry.status_code == 200 and retry.json() == {**original, "status": target}
+    check_state(target)
