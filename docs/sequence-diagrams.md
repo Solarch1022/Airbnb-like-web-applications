@@ -5,7 +5,16 @@
 Follow the request numbers in the [Phase 5 collection](../postman/Phase5-E2E.postman_collection.json).
 Each diagram shows an independent part of the journey. A uses four existing identities.
 B and C use a fresh account. Database arrows group related reads. Each arrow marked
-**transaction** represents one conditional write that succeeds or rolls back as a unit.
+**transaction** represents a set of conditional writes that succeed or roll back as a unit.
+
+The [permission dependencies](permission-matrix.md#notion-01-acceptance-criteria) resolve
+identity, membership and resource access on protected routes. Public reads use visibility
+checks. Authentication runs in FastAPI dependencies without authentication middleware.
+
+The [INSTANT](#instant-booking) and [REQUEST](#request-approval) flows use **Scenario A**.
+DynamoDB commits confirmation and the property-night allocations together. There is no
+temporary lock table or payment step. Pending requests do not hold dates. Design scenarios
+B and C remain alternatives. Postman folders B and C refer to signup steps.
 
 | Flow | Review in Postman | What to check |
 | --- | --- | --- |
@@ -138,18 +147,28 @@ sequenceDiagram
     H->>API: POST /organisations/{org}/properties with key
     API->>DB: Transaction - verify admin, save draft, lookup and receipt
     API-->>H: 201 original draft, ID and version
-    H->>API: GET /properties/{id}/readiness
-    API-->>H: 200 issues, can_publish and version
-    opt Complete a partial draft
-        H->>API: PATCH /properties/{id} with expected_version
-        API->>DB: Check role, version and source state on write
-        API-->>H: 200 updated property or 409 stale version
-    end
-    H->>API: POST /properties/{id}/publish
-    API->>API: Recheck version, lifecycle and readiness
-    alt Property incomplete
+    alt Incomplete disposable draft
+        H->>API: A30 POST /properties/{id}/publish
         API-->>H: 422 field issues
-    else Ready draft with current version
+        H->>API: A32 PATCH /properties/{id} with expected_version
+        API->>DB: Check role, version and source state on write
+        API-->>H: 200 updated property
+        H->>API: A33 PATCH with old version
+        API-->>H: 409 stale version
+        H->>API: A34 DELETE /properties/{id} with current version
+        API->>DB: Check admin and version, archive record
+        API-->>H: 200 ARCHIVED
+        H->>API: A35 DELETE /properties/{id}/draft with new version
+        API->>DB: Transaction - require no publication or booking history,<br/>remove record and lookup, save deletion marker
+        API-->>H: 204, subsequent A36 read returns 404
+    else Complete listing
+        H->>API: A38 or A42 GET /properties/{id}
+        API->>DB: Check actual host and caller membership
+        API-->>H: 200 current record and version
+        H->>API: GET /properties/{id}/readiness
+        API-->>H: 200 issues, can_publish and version
+        H->>API: POST /properties/{id}/publish
+        API->>API: Recheck version, lifecycle and readiness
         API->>DB: Transaction - save ACTIVE property and city lookup fields
         API-->>H: 200 with new version
         H->>API: POST /properties/{id}/deactivate with current version
@@ -210,7 +229,7 @@ sequenceDiagram
         B->>API: POST /properties/{id}/bookings with key B
     end
     API->>DB: Check each receipt, guest, property version and calendar
-    API->>DB: Transaction A - check permission, mode and property version
+    API->>DB: Scenario A transaction - check permission, mode and property version
     Note over API,DB: Confirm booking, save receipt, mark history,<br/>advance version and allocate all nights
     DB-->>API: A committed
     API-->>A: 201 CONFIRMED

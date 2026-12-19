@@ -136,7 +136,9 @@ AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AUTO_CREATE_TABLE=false \
 - [Permission checks](../tests/integration/test_permission_matrix.py) compare the operation list to OpenAPI and independently assert the five columns above. They also exercise a B-hosted listing, a booking owned by Guest B, hidden properties, unauthenticated examples and both HTML pages.
 - [Authentication checks](../tests/integration/test_auth_boundaries.py) cover registration errors, token reuse and deactivation with an existing session. [Access tests](../tests/test_authentication.py) check invalid, expired and wrong-purpose credentials. [Refresh tests](../tests/test_refresh_service.py) cover missing, mismatched and inactive accounts.
 
-### Local review on 2026-12-19
+### Step 1 review on 2026-12-19
+
+See [final integration results](phase5-verification.md) for the later run with additional recovery tests.
 
 All four Notion 01 criteria passed locally. The tests matched 36 OpenAPI operations, checked
 all 120 business permission cells and exercised the two HTML routes. The full pytest run passed

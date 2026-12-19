@@ -10,6 +10,7 @@ approval. Both booking modes share the same calendar and cancellation rules.
 | Call the API | [API reference and examples](docs/api-reference.md) · [Interactive Swagger UI](http://127.0.0.1:8080/docs) |
 | Explain a booking or a failed request | [Sequence diagrams with Postman request numbers](docs/sequence-diagrams.md) |
 | Check access across two organisations | [Permission matrix and isolated tests](docs/permission-matrix.md) |
+| Review Phase 5 results and reproduce the race tests | [Verification and card evidence](docs/phase5-verification.md) |
 | Follow the Runner in Chinese | [Postman 人工验收指南](docs/phase5-postman.md) |
 
 ## Local setup
