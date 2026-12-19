@@ -215,3 +215,18 @@ list bookings, approve or reject applications, and cancel stays. Pending request
 leave dates open. Confirmed bookings can be cancelled only before the property's
 local check-in day. The existing HTML page supports date checks for both modes
 and instant checkout. Use API clients for the new actions.
+
+## Permission verification (Phase 5 / Notion 01 and 09)
+
+See the [permission matrix and local verification steps](docs/permission-matrix.md)
+for the four test identities, two independent organisations, expected API responses
+and isolated regression tests.
+
+### Phase 5 local Postman acceptance
+
+Import the [Postman collection](postman/Phase5-E2E.postman_collection.json) and
+[local environment template](postman/Phase5-Local.postman_environment.json).
+Follow the [step-by-step guide in Chinese](docs/phase5-postman.md) to run the
+four-account booking journey, review concurrent requests and cancellations, and
+demonstrate first-time signup separately with a console verification code.
+Keep passwords, verification codes and raw run exports out of Git.
